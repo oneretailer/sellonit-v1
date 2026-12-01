@@ -511,7 +511,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke current session */
+        /**
+         * Revoke the current session
+         * @description Revokes the authenticated session and clears the HTTP-only session cookie.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -521,13 +524,23 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Logged out */
-                204: {
+                /** @description Session revoked */
+                200: {
                     headers: {
+                        /** @description Clears the HTTP-only session cookie. */
+                        "Set-Cookie"?: string;
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** @constant */
+                                loggedOut: true;
+                            };
+                        };
+                    };
                 };
+                401: components["responses"]["Unauthorized"];
             };
         };
         delete?: never;
@@ -4228,6 +4241,305 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/supplier/warehouses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List supplier warehouses
+         * @description Requires product:read and membership in the supplier business. Each business has one warehouse; new businesses receive MAIN automatically.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Warehouses in the supplier business */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceWarehouse"][];
+                        };
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        /**
+         * Create the supplier's warehouse
+         * @description Requires product:write and supplier business ownership. A business may have only one warehouse. If a legacy business has none, the created warehouse becomes its default.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CreateWorkspaceWarehouseRequest"];
+                };
+            };
+            responses: {
+                /** @description Warehouse created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceWarehouse"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["ValidationError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/warehouses/{warehouseId}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                warehouseId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the supplier warehouse
+         * @description Requires product:write and supplier business ownership. The sole warehouse must remain the default.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    warehouseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateWorkspaceWarehouseRequest"];
+                };
+            };
+            responses: {
+                /** @description Updated warehouse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceWarehouse"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["ValidationError"];
+            };
+        };
+        trace?: never;
+    };
+    "/supplier/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List supplier stock
+         * @description Requires product:read and membership in the supplier business. Available quantity is on-hand minus reserved quantity.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    warehouseId?: string;
+                };
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stock rows in the supplier business */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceInventoryStock"][];
+                        };
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/inventory/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust supplier stock
+         * @description Requires product:write and supplier business ownership. Stock and its append-only ledger row are written atomically; adjustments cannot reduce on-hand stock below reserved quantity.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WorkspaceInventoryAdjustmentRequest"];
+                };
+            };
+            responses: {
+                /** @description Updated stock */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceInventoryStockCounts"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                422: components["responses"]["ValidationError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/inventory/{variantId}/ledger": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                variantId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get stock ledger for a variant
+         * @description Requires product:read and membership in the supplier business. Ledger entries are returned oldest first.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    variantId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stock and its ledger entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceInventoryLedger"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                422: components["responses"]["ValidationError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supplier/products/{id}": {
         parameters: {
             query?: never;
@@ -4603,9 +4915,15 @@ export interface components {
         SupplierReasonRequest: {
             reason: string;
         };
-        /** @description Single default variant; no inventory/stock fields. */
+        /** @description Default variant in a product response. Sellonit generates sku for new variants; supplierSku is the supplier's optional own code. */
         WorkspaceDefaultVariant: {
-            sku: string;
+            readonly sku: string;
+            supplierSku: string | null;
+            basePriceKobo: number;
+        };
+        /** @description SKU is assigned by Sellonit and cannot be supplied by clients. supplierSku may be supplied if the supplier already has its own product code. */
+        WorkspaceDefaultVariantRequest: {
+            supplierSku?: string | null;
             basePriceKobo: number;
         };
         /** @description null is no ceiling; zero is fixed base price. */
@@ -4631,23 +4949,23 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description The business is supplied as businessId or X-Business-Id. The server assigns DRAFT status and an uncapped pricing rule. */
+        /** @description The business is supplied as businessId or X-Business-Id. Sellonit generates the variant SKU and assigns DRAFT status and an uncapped pricing rule. */
         CreateWorkspaceProductRequest: {
             /** Format: uuid */
             businessId?: string;
             name: string;
             description?: string;
             category?: string;
-            defaultVariant: components["schemas"]["WorkspaceDefaultVariant"];
+            defaultVariant: components["schemas"]["WorkspaceDefaultVariantRequest"];
         };
-        /** @description The business is supplied as businessId or X-Business-Id; archived products cannot be updated. */
+        /** @description The business is supplied as businessId or X-Business-Id; SKU is system-generated and immutable. Archived products cannot be updated. */
         UpdateWorkspaceProductRequest: {
             /** Format: uuid */
             businessId?: string;
             name?: string;
             description?: string;
             category?: string;
-            defaultVariant?: components["schemas"]["WorkspaceDefaultVariant"];
+            defaultVariant?: components["schemas"]["WorkspaceDefaultVariantRequest"];
         };
         /** @description The business is supplied as businessId or X-Business-Id. Values are whole kobo. */
         SetMaximumMarkupRequest: {
@@ -5061,6 +5379,94 @@ export interface components {
             version?: number;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        WorkspaceWarehouse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            businessId: string;
+            name: string;
+            isDefault: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CreateWorkspaceWarehouseRequest: {
+            /** Format: uuid */
+            businessId?: string;
+            name: string;
+        };
+        UpdateWorkspaceWarehouseRequest: {
+            /** Format: uuid */
+            businessId?: string;
+            name?: string;
+            /** @constant */
+            isDefault?: true;
+        };
+        WorkspaceInventoryAdjustmentRequest: {
+            /** Format: uuid */
+            businessId?: string;
+            /** Format: uuid */
+            warehouseId?: string;
+            /** Format: uuid */
+            variantId: string;
+            delta: number;
+            reason: string;
+        };
+        WorkspaceInventoryStockCounts: {
+            /** Format: uuid */
+            id: string;
+            quantityOnHand: number;
+            quantityReserved: number;
+            availableQuantity: number;
+        };
+        WorkspaceInventoryVariant: {
+            /** Format: uuid */
+            id: string;
+            sku: string;
+            supplierSku: string | null;
+            product: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+        };
+        WorkspaceInventoryStock: components["schemas"]["WorkspaceInventoryStockCounts"] & {
+            warehouse: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                isDefault: boolean;
+            };
+            variant: components["schemas"]["WorkspaceInventoryVariant"];
+        };
+        WorkspaceInventoryLedgerEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            stockId: string;
+            /** Format: uuid */
+            actorUserId: string;
+            delta: number;
+            reason: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        WorkspaceInventoryLedger: {
+            /** Format: uuid */
+            id: string | null;
+            quantityOnHand: number;
+            quantityReserved: number;
+            availableQuantity: number;
+            variant: components["schemas"]["WorkspaceInventoryVariant"];
+            warehouse: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                isDefault: boolean;
+            };
+            entries: components["schemas"]["WorkspaceInventoryLedgerEntry"][];
         };
         Fulfillment: {
             /** Format: uuid */
