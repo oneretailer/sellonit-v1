@@ -132,7 +132,7 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
         name: 'Cotton Polo',
         description: 'Pique cotton',
         category: 'Apparel',
-        defaultVariant: { sku: 'POLO-01', basePriceKobo: 750000 },
+        defaultVariant: { supplierSku: 'POLO-01', basePriceKobo: 750000 },
       },
     });
 
@@ -147,7 +147,7 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
       body: {
         businessId: 'biz-supplier-1',
         name: 'Cotton Polo Updated',
-        defaultVariant: { sku: 'POLO-01', basePriceKobo: 800000 },
+        defaultVariant: { supplierSku: 'POLO-01', basePriceKobo: 800000 },
       },
     });
 

@@ -158,7 +158,7 @@ function toCreateRequest(
     description: input.description,
     category: input.category,
     defaultVariant: {
-      sku: input.sku,
+      supplierSku: input.sku,
       basePriceKobo: input.wholesalePrice,
     },
   };
@@ -176,7 +176,7 @@ function toUpdateRequest(
   };
   if (input.sku !== undefined && input.wholesalePrice !== undefined) {
     payload.defaultVariant = {
-      sku: input.sku,
+      supplierSku: input.sku,
       basePriceKobo: input.wholesalePrice,
     };
   }
