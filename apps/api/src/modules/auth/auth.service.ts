@@ -352,6 +352,13 @@ export async function getSessionUserId(accessToken: string): Promise<string> {
   return session.userId;
 }
 
+export async function revokeSession(accessToken: string): Promise<void> {
+  await prisma.session.updateMany({
+    where: { tokenHash: hash(accessToken), revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
 export async function verifyToken(type: 'EMAIL' | 'PHONE', value: string): Promise<void> {
   const record = await prisma.verificationToken.findFirst({
     where: { type, tokenHash: hash(value), consumedAt: null, expiresAt: { gt: new Date() } },

@@ -21,10 +21,16 @@ platform.
   configurable status transitions, admin approval/rejection/suspension and
   reinstatement, review history, and plan assignment. Review changes use
   PostgreSQL transactions and lock the supplier profile row.
-- **Supplier catalogue:** product and SKU variant creation/editing, paginated
-  search, pricing-rule configuration in Nigerian kobo, and guarded product
-  publishing. Publishing requires an approved supplier, a valid priced variant,
-  and a default warehouse. Publishing is recorded in the audit log.
+- **Supplier catalogue:** product creation with server-generated, business-unique
+  SKUs, optional supplier-owned product codes, paginated search, pricing-rule
+  configuration in Nigerian kobo, and guarded product publishing. Publishing
+  requires an approved supplier, a valid priced variant, and a default
+  warehouse. Publishing is recorded in the audit log.
+- **Supplier warehouses and stock:** new businesses receive one default `MAIN`
+  warehouse. Suppliers can rename it, but a business is limited to one
+  warehouse. Stock adjustments update on-hand quantities and append a ledger
+  entry in one database transaction; concurrent adjustments are applied
+  atomically.
 - **Commerce rules:** unit-tested retail-price floor/ceiling validation and
   pure order lifecycle guards for payment, fulfilment, shipment, settlement,
   escrow, and final order completion. These guards define allowed state
@@ -38,36 +44,45 @@ does not check database or Redis connectivity.
 
 All routes are mounted under `/api/v1`.
 
-| Area              | Routes                                                                                                                                                                                                                                                                                                         | Access / capability                                                                                |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Health            | `GET /health`, `GET /health/ready`                                                                                                                                                                                                                                                                             | Liveness and readiness responses                                                                   |
-| Identity          | `POST /auth/register`, `POST /auth/login`, `POST /auth/verify-email`, `POST /auth/verify-email-and-login`, `GET /auth/verify-email/:token`, `POST /auth/verify-phone`, `POST /auth/send-phone-verification`, `POST /auth/forgot-password`, `POST /auth/verification-codes/verify`, `POST /auth/reset-password` | Registration, session, verification, and password reset                                            |
-| Current user      | `GET /me`, `PATCH /auth/me`, `PUT /auth/business-intent`                                                                                                                                                                                                                                                       | Authenticated profile and onboarding intent                                                        |
-| Businesses        | `GET /businesses`, `POST /businesses`                                                                                                                                                                                                                                                                          | Authenticated user's business memberships                                                          |
-| Supplier profile  | `GET/PUT /supplier/profile`, `POST /supplier/profile/submit`; also available under `/supplier/:businessId/profile` and `/supplier/:businessId/profile/submit`                                                                                                                                                  | Supplier membership required                                                                       |
-| Supplier products | `GET/POST /supplier/products`, `GET/PATCH /supplier/products/:id`, `PUT /supplier/products/:id/pricing-rule`, `POST /supplier/products/:productId/publish`                                                                                                                                                     | Requires `X-Business-Id` (or request `businessId` where supported) and product/pricing permissions |
-| Admin             | `GET /admin/suppliers`, `GET /admin/suppliers/:id`, `POST /admin/suppliers/:id/{approve,reject,suspend,reinstate}`, `POST /admin/businesses/:id/subscription/change`                                                                                                                                           | Requires the corresponding admin read/write permission                                             |
+| Area              | Routes                                                                                                                                                                                                                                                                                                         | Access / capability                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Health            | `GET /health`, `GET /health/ready`                                                                                                                                                                                                                                                                             | Liveness and readiness responses                                                                     |
+| Identity          | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `POST /auth/verify-email`, `POST /auth/verify-email-and-login`, `GET /auth/verify-email/:token`, `POST /auth/verify-phone`, `POST /auth/send-phone-verification`, `POST /auth/forgot-password`, `POST /auth/verification-codes/verify`, `POST /auth/reset-password` | Registration, login/logout, session revocation, verification, and password reset                    |
+| Current user      | `GET /me`, `PATCH /auth/me`, `PUT /auth/business-intent`                                                                                                                                                                                                                                                       | Authenticated profile and onboarding intent                                                          |
+| Businesses        | `GET /businesses`, `POST /businesses`                                                                                                                                                                                                                                                                          | Authenticated user's business memberships                                                            |
+| Supplier profile  | `GET/PUT /supplier/profile`, `POST /supplier/profile/submit`; also available under `/supplier/:businessId/profile` and `/supplier/:businessId/profile/submit`                                                                                                                                                  | Supplier membership required                                                                         |
+| Supplier products | `GET/POST /supplier/products`, `GET/PATCH /supplier/products/:id`, `PUT /supplier/products/:id/pricing-rule`, `POST /supplier/products/:productId/publish`                                                                                                                                                     | Requires `X-Business-Id` (or request `businessId` where supported) and product/pricing permissions   |
+| Warehouses        | `GET/POST /supplier/warehouses`, `PATCH /supplier/warehouses/:warehouseId`                                                                                                                                                                                                                                     | One per supplier business; `MAIN` is created with each new business                                  |
+| Inventory         | `GET /supplier/inventory`, `POST /supplier/inventory/adjustments`, `GET /supplier/inventory/:variantId/ledger`                                                                                                                                                                                                 | Stock is scoped to the supplier business and `MAIN`; adjustments are transactional and ledger-backed |
+| Admin             | `GET /admin/suppliers`, `GET /admin/suppliers/:id`, `POST /admin/suppliers/:id/{approve,reject,suspend,reinstate}`, `POST /admin/businesses/:id/subscription/change`                                                                                                                                           | Requires the corresponding admin read/write permission                                               |
 
 Protected endpoints use session authentication. Admin and catalogue routes also
 apply permission checks; supplier operations additionally verify business
 membership or ownership. See the route files for the exact HTTP methods and
 request shapes.
 
-Product creation requires a client-supplied, business-unique SKU and a positive
-integer `basePriceKobo` in the required `defaultVariant` object. Pricing rule
-amounts are also integer kobo; `maxMarkupKobo: null` means no ceiling and zero
-means the retailer price must equal the base price. The API contract is
+Product creation requires a positive integer `basePriceKobo` in the
+`defaultVariant` object. Sellonit generates `defaultVariant.sku` and returns it
+with the product; clients must not send or change that SKU. Suppliers may
+optionally include their existing product code as `defaultVariant.supplierSku`.
+It is unique within the supplier's business and can be omitted or set to `null`
+when clearing it. Existing variant SKUs are preserved during migration and
+copied into `supplierSku` for continuity. Pricing rule amounts are also integer
+kobo; `maxMarkupKobo: null` means no ceiling and zero means the retailer price
+must equal the base price. The API contract is
 [`docs/openapi.yaml`](../../docs/openapi.yaml), and its shared TypeScript types
 are generated into `packages/shared/src/api.d.ts` with `npm run generate:api`.
 
 ## Current scope and next work
 
 The API does **not** yet provide implemented order, checkout, payment-provider
-webhook, inventory-reservation, shipment, or settlement endpoints. The tested
-commercial lifecycle module is a set of pure transition and eligibility
-functions, not a persistence or provider integration. Those capabilities remain
-future backend work. The root OpenAPI contract should be kept aligned as the
-implemented route surface evolves.
+webhook, inventory-reservation, shipment, or settlement endpoints. The
+implemented inventory routes support supplier stock listing and manual
+adjustments; they do not reserve stock for orders. The tested commercial
+lifecycle module is a set of pure transition and eligibility functions, not a
+persistence or provider integration. Those capabilities remain future backend
+work. The root OpenAPI contract should be kept aligned as the implemented route
+surface evolves.
 
 ## Resume-ready summary
 
@@ -128,6 +143,8 @@ src/
     orders/              Pure commercial lifecycle guards and tests
     pricing/             Retail price validation and tests
     supplier-products/   Catalogue, pricing rules, and publishing
+    supplier-warehouses/ Supplier warehouse management and business limit
+    inventory/           Stock adjustments, availability, and append-only ledger
     suppliers/           Supplier profiles, approval workflow, events
     tenancy/             Business membership and ownership checks
 prisma/

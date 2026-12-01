@@ -19,6 +19,7 @@ import {
   requestPasswordReset,
   verifyPasswordResetCode,
   resetPassword,
+  revokeSession,
 } from './auth.service.js';
 
 type ApiErrorResponse = {
@@ -164,6 +165,25 @@ export async function loginHandler(req: Request, res: Response): Promise<void> {
       path: '/',
     });
     res.status(200).json({ user, expiresIn });
+  } catch (error) {
+    sendError(req, res, error);
+  }
+}
+
+export async function logoutHandler(req: Request, res: Response): Promise<void> {
+  if (!req.sessionToken) {
+    sendError(req, res, new AuthError('UNAUTHORIZED', 'Authentication required', 401));
+    return;
+  }
+  try {
+    await revokeSession(req.sessionToken);
+    res.clearCookie(accessTokenCookieName, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+    });
+    res.status(200).json({ data: { loggedOut: true } });
   } catch (error) {
     sendError(req, res, error);
   }
