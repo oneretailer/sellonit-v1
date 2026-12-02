@@ -351,10 +351,31 @@ paths:
   /auth/logout:
     post:
       tags: [Auth]
-      summary: Revoke current session
+      summary: Revoke the current session
+      description: Revokes the authenticated session and clears the HTTP-only session cookie.
       responses:
-        '204':
-          description: Logged out
+        '200':
+          description: Session revoked
+          headers:
+            Set-Cookie:
+              description: Clears the HTTP-only session cookie.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [loggedOut]
+                    properties:
+                      loggedOut:
+                        type: boolean
+                        const: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /auth/forgot-password:
     post:
@@ -2024,6 +2045,171 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '422': {$ref: '#/components/responses/ValidationError'}
 
+  /supplier/warehouses:
+    get:
+      tags: [Inventory]
+      summary: List supplier warehouses
+      description: Requires product:read and membership in the supplier business. Each business has one warehouse; new businesses receive MAIN automatically.
+      x-contract-status: IMPLEMENTED
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+      responses:
+        '200':
+          description: Warehouses in the supplier business
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/WorkspaceWarehouse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+    post:
+      tags: [Inventory]
+      summary: Create the supplier's warehouse
+      description: Requires product:write and supplier business ownership. A business may have only one warehouse. If a legacy business has none, the created warehouse becomes its default.
+      x-contract-status: IMPLEMENTED
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateWorkspaceWarehouseRequest'}
+      responses:
+        '201':
+          description: Warehouse created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/WorkspaceWarehouse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+
+  /supplier/warehouses/{warehouseId}:
+    parameters:
+      - name: warehouseId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    patch:
+      tags: [Inventory]
+      summary: Update the supplier warehouse
+      description: Requires product:write and supplier business ownership. The sole warehouse must remain the default.
+      x-contract-status: IMPLEMENTED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateWorkspaceWarehouseRequest'}
+      responses:
+        '200':
+          description: Updated warehouse
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/WorkspaceWarehouse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+
+  /supplier/inventory:
+    get:
+      tags: [Inventory]
+      summary: List supplier stock
+      description: Requires product:read and membership in the supplier business. Available quantity is on-hand minus reserved quantity.
+      x-contract-status: IMPLEMENTED
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+        - name: warehouseId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Stock rows in the supplier business
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/WorkspaceInventoryStock'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+
+  /supplier/inventory/adjustments:
+    post:
+      tags: [Inventory]
+      summary: Adjust supplier stock
+      description: Requires product:write and supplier business ownership. Stock and its append-only ledger row are written atomically; adjustments cannot reduce on-hand stock below reserved quantity.
+      x-contract-status: IMPLEMENTED
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceInventoryAdjustmentRequest'}
+      responses:
+        '200':
+          description: Updated stock
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/WorkspaceInventoryStockCounts'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+
+  /supplier/inventory/{variantId}/ledger:
+    parameters:
+      - name: variantId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    get:
+      tags: [Inventory]
+      summary: Get stock ledger for a variant
+      description: Requires product:read and membership in the supplier business. Ledger entries are returned oldest first.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Stock and its ledger entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/WorkspaceInventoryLedger'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+
   /supplier/products/{id}:
     parameters:
       - {$ref: '#/components/parameters/WorkspaceResourceId'}
@@ -2446,10 +2632,19 @@ components:
         reason: {type: string, minLength: 1, maxLength: 2000}
     WorkspaceDefaultVariant:
       type: object
-      description: Single default variant; no inventory/stock fields.
-      required: [sku, basePriceKobo]
+      description: Default variant in a product response. Sellonit generates sku for new variants; supplierSku is the supplier's optional own code.
+      required: [sku, supplierSku, basePriceKobo]
       properties:
-        sku: {type: string, minLength: 1}
+        sku: {type: string, minLength: 1, readOnly: true}
+        supplierSku: {type: [string, 'null'], minLength: 1}
+        basePriceKobo: {type: integer, minimum: 1, maximum: 9007199254740991}
+    WorkspaceDefaultVariantRequest:
+      type: object
+      description: SKU is assigned by Sellonit and cannot be supplied by clients. supplierSku may be supplied if the supplier already has its own product code.
+      required: [basePriceKobo]
+      additionalProperties: false
+      properties:
+        supplierSku: {type: [string, 'null'], minLength: 1}
         basePriceKobo: {type: integer, minimum: 1, maximum: 9007199254740991}
     MaximumMarkupPricingRule:
       type: object
@@ -2475,23 +2670,23 @@ components:
         updatedAt: {type: string, format: date-time}
     CreateWorkspaceProductRequest:
       type: object
-      description: The business is supplied as businessId or X-Business-Id. The server assigns DRAFT status and an uncapped pricing rule.
+      description: The business is supplied as businessId or X-Business-Id. Sellonit generates the variant SKU and assigns DRAFT status and an uncapped pricing rule.
       required: [name, defaultVariant]
       properties:
         businessId: {type: string, format: uuid}
         name: {type: string, minLength: 1}
         description: {type: string}
         category: {type: string}
-        defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariant'}
+        defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariantRequest'}
     UpdateWorkspaceProductRequest:
       type: object
-      description: The business is supplied as businessId or X-Business-Id; archived products cannot be updated.
+      description: The business is supplied as businessId or X-Business-Id; SKU is system-generated and immutable. Archived products cannot be updated.
       properties:
         businessId: {type: string, format: uuid}
         name: {type: string, minLength: 1}
         description: {type: string}
         category: {type: string}
-        defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariant'}
+        defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariantRequest'}
     SetMaximumMarkupRequest:
       type: object
       description: The business is supplied as businessId or X-Business-Id. Values are whole kobo.
@@ -2958,6 +3153,111 @@ components:
         availableCount: {type: integer, minimum: 0}
         version: {type: integer, minimum: 0}
         updatedAt: {type: string, format: date-time}
+
+    WorkspaceWarehouse:
+      type: object
+      required: [id, businessId, name, isDefault, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        businessId: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 100}
+        isDefault: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+
+    CreateWorkspaceWarehouseRequest:
+      type: object
+      required: [name]
+      properties:
+        businessId: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 100}
+
+    UpdateWorkspaceWarehouseRequest:
+      type: object
+      minProperties: 1
+      properties:
+        businessId: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 100}
+        isDefault: {type: boolean, const: true}
+
+    WorkspaceInventoryAdjustmentRequest:
+      type: object
+      required: [variantId, delta, reason]
+      properties:
+        businessId: {type: string, format: uuid}
+        warehouseId: {type: string, format: uuid}
+        variantId: {type: string, format: uuid}
+        delta: {type: integer, not: {const: 0}}
+        reason: {type: string, minLength: 1, maxLength: 500}
+
+    WorkspaceInventoryStockCounts:
+      type: object
+      required: [id, quantityOnHand, quantityReserved, availableQuantity]
+      properties:
+        id: {type: string, format: uuid}
+        quantityOnHand: {type: integer, minimum: 0}
+        quantityReserved: {type: integer, minimum: 0}
+        availableQuantity: {type: integer, minimum: 0}
+
+    WorkspaceInventoryVariant:
+      type: object
+      required: [id, sku, supplierSku, product]
+      properties:
+        id: {type: string, format: uuid}
+        sku: {type: string}
+        supplierSku: {type: [string, 'null']}
+        product:
+          type: object
+          required: [id, name]
+          properties:
+            id: {type: string, format: uuid}
+            name: {type: string}
+
+    WorkspaceInventoryStock:
+      allOf:
+        - $ref: '#/components/schemas/WorkspaceInventoryStockCounts'
+        - type: object
+          required: [warehouse, variant]
+          properties:
+            warehouse:
+              type: object
+              required: [id, name, isDefault]
+              properties:
+                id: {type: string, format: uuid}
+                name: {type: string}
+                isDefault: {type: boolean}
+            variant: {$ref: '#/components/schemas/WorkspaceInventoryVariant'}
+
+    WorkspaceInventoryLedgerEntry:
+      type: object
+      required: [id, stockId, actorUserId, delta, reason, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        stockId: {type: string, format: uuid}
+        actorUserId: {type: string, format: uuid}
+        delta: {type: integer}
+        reason: {type: string}
+        createdAt: {type: string, format: date-time}
+
+    WorkspaceInventoryLedger:
+      type: object
+      required: [id, quantityOnHand, quantityReserved, availableQuantity, variant, warehouse, entries]
+      properties:
+        id: {type: [string, 'null'], format: uuid}
+        quantityOnHand: {type: integer, minimum: 0}
+        quantityReserved: {type: integer, minimum: 0}
+        availableQuantity: {type: integer, minimum: 0}
+        variant: {$ref: '#/components/schemas/WorkspaceInventoryVariant'}
+        warehouse:
+          type: object
+          required: [id, name, isDefault]
+          properties:
+            id: {type: string, format: uuid}
+            name: {type: string}
+            isDefault: {type: boolean}
+        entries:
+          type: array
+          items: {$ref: '#/components/schemas/WorkspaceInventoryLedgerEntry'}
 
     Fulfillment:
       type: object

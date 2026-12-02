@@ -51,7 +51,8 @@ export type Product = {
 /**
  * Contract capabilities exposed by `productsApi.getCapabilities()`.
  * Live PR #18 (`WorkspaceProduct`) persists `name`, `description`, `category`
- * text, `defaultVariant.{sku,basePriceKobo}`, `pricingRule`, and `publish`,
+ * text, generated `defaultVariant.sku`, optional `supplierSku`, `basePriceKobo`,
+ * `pricingRule`, and `publish`,
  * without images, physical stock, `/categories`, `/summary`, `/unpublish`, or `DELETE`.
  */
 export type ProductCapabilities = {

@@ -96,5 +96,8 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Apply database migrations
+        run: npm run db:deploy
+
       - name: Integration tests
         run: npm run test:integration

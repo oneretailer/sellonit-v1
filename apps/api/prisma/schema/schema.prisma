@@ -35,6 +35,7 @@ model User {
   reviewedSupplierProfiles SupplierProfile[] @relation("SupplierProfileReviewer")
   businesses      Business[] @relation("BusinessOwner")
   auditLogs       AuditLog[]
+  inventoryAdjustments InventoryLedger[]
 }
 
 enum UserStatus {

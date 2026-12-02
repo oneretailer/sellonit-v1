@@ -82,6 +82,7 @@ export async function createBusinessHandler(req: Request, res: Response): Promis
           plan: { connect: { key: 'ENTERPRISE' } },
         },
       },
+      warehouses: { create: { name: 'MAIN', isDefault: true } },
     },
     include: { memberships: true },
   });

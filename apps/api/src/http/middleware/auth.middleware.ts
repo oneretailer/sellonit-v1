@@ -5,6 +5,7 @@ import { accessTokenCookieName, getSessionUserId } from '../../modules/auth/auth
 declare module 'express-serve-static-core' {
   interface Request {
     userId?: string;
+    sessionToken?: string;
   }
 }
 
@@ -45,6 +46,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 
   try {
     req.userId = await getSessionUserId(token);
+    req.sessionToken = token;
     next();
   } catch (error) {
     const authError =

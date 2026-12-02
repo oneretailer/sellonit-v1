@@ -8,7 +8,7 @@ type ProductWithRelations = {
   publishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
-  variants: Array<{ sku: string; basePriceKobo: bigint }>;
+  variants: Array<{ sku: string; supplierSku: string | null; basePriceKobo: bigint }>;
   pricingRule: { maxMarkupKobo: bigint | null } | null;
 };
 
@@ -22,10 +22,16 @@ export function productResponse(product: ProductWithRelations) {
     category: product.category,
     defaultVariant: {
       sku: variant?.sku ?? '',
+      supplierSku: variant?.supplierSku ?? null,
       basePriceKobo: Number(variant?.basePriceKobo ?? 0n),
     },
     status: product.status,
-    pricingRule: { maxMarkupKobo: product.pricingRule?.maxMarkupKobo ?? null },
+    pricingRule: {
+      maxMarkupKobo:
+        product.pricingRule?.maxMarkupKobo === null || product.pricingRule === null
+          ? null
+          : Number(product.pricingRule.maxMarkupKobo),
+    },
     publishedAt: product.publishedAt,
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,
