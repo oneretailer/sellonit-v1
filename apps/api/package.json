@@ -31,9 +31,11 @@
     "bcrypt": "^6.0.0",
     "bullmq": "^5.81.5",
     "cookie-parser": "^1.4.7",
+    "csv-parse": "^7.0.3",
     "express": "^5.2.1",
     "ioredis": "^5.11.1",
     "jsonwebtoken": "^9.0.3",
+    "multer": "^2.5.0",
     "resend": "^6.1.0",
     "twilio": "^5.10.3"
   },
@@ -42,8 +44,9 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
-    "prisma": "^7.10.0",
+    "@types/multer": "^2.3.0",
     "colorette": "^2.0.20",
+    "prisma": "^7.10.0",
     "tsx": "^4.23.15"
   }
 }

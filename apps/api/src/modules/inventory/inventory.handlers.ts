@@ -6,6 +6,7 @@ import { requireBusinessMembership, requireOwnedBusiness } from '../tenancy/tena
 
 type StockCounts = {
   id: string;
+  status: 'ACTIVE' | 'SUSPENDED';
   quantityOnHand: number;
   quantityReserved: number;
 };
@@ -31,6 +32,9 @@ async function assertSupplierAccess(req: Request, write: boolean): Promise<strin
   if (membership.business.type !== 'SUPPLIER') {
     throw new AuthError('NOT_A_SUPPLIER', 'This business is not a supplier business', 403);
   }
+  if (write && membership.business.status !== 'ACTIVE') {
+    throw new AuthError('INVENTORY_SUSPENDED', 'A suspended supplier cannot modify inventory', 409);
+  }
   return businessId;
 }
 
@@ -45,12 +49,16 @@ function sendError(res: Response, error: unknown): void {
     .json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
 }
 
-function stockResponse(stock: StockCounts) {
+function stockResponse(stock: StockCounts, warehouseStatus: 'ACTIVE' | 'SUSPENDED' = 'ACTIVE') {
   return {
     id: stock.id,
+    status: stock.status,
     quantityOnHand: stock.quantityOnHand,
     quantityReserved: stock.quantityReserved,
-    availableQuantity: stock.quantityOnHand - stock.quantityReserved,
+    availableQuantity:
+      stock.status === 'ACTIVE' && warehouseStatus === 'ACTIVE'
+        ? stock.quantityOnHand - stock.quantityReserved
+        : 0,
   };
 }
 
@@ -66,7 +74,7 @@ export async function adjustInventory(input: {
     const [warehouse, variant] = await Promise.all([
       transaction.warehouse.findFirst({
         where: { id: input.warehouseId, businessId: input.businessId },
-        select: { id: true },
+        select: { id: true, status: true },
       }),
       transaction.productVariant.findFirst({
         where: { id: input.variantId, businessId: input.businessId },
@@ -76,23 +84,42 @@ export async function adjustInventory(input: {
     if (!warehouse || !variant) {
       throw new AuthError('NOT_FOUND', 'Warehouse or product variant was not found', 404);
     }
+    if (warehouse.status !== 'ACTIVE') {
+      throw new AuthError(
+        'WAREHOUSE_SUSPENDED',
+        'Stock cannot be adjusted in a suspended warehouse',
+        409,
+      );
+    }
 
-    const rows = await transaction.$queryRaw<StockCounts[]>`
-      INSERT INTO "InventoryStock"
-        ("id", "warehouseId", "variantId", "quantityOnHand", "quantityReserved", "createdAt", "updatedAt")
-      SELECT ${randomUUID()}, ${warehouse.id}, ${variant.id}, ${input.delta}, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-      WHERE ${input.delta} >= 0
-      ON CONFLICT ("warehouseId", "variantId") DO UPDATE
-      SET "quantityOnHand" = "InventoryStock"."quantityOnHand" + EXCLUDED."quantityOnHand",
-          "updatedAt" = CURRENT_TIMESTAMP
-      WHERE "InventoryStock"."quantityOnHand" + EXCLUDED."quantityOnHand" >= "InventoryStock"."quantityReserved"
-      RETURNING "id", "quantityOnHand", "quantityReserved"
-    `;
+    const rows =
+      input.delta > 0
+        ? await transaction.$queryRaw<StockCounts[]>`
+            INSERT INTO "InventoryStock"
+              ("id", "warehouseId", "variantId", "status", "quantityOnHand", "quantityReserved", "createdAt", "updatedAt")
+            VALUES (${randomUUID()}, ${warehouse.id}, ${variant.id}, 'ACTIVE', ${input.delta}, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT ("warehouseId", "variantId") DO UPDATE
+            SET "quantityOnHand" = "InventoryStock"."quantityOnHand" + EXCLUDED."quantityOnHand",
+                "updatedAt" = CURRENT_TIMESTAMP
+            WHERE "InventoryStock"."status" = 'ACTIVE'
+              AND "InventoryStock"."quantityOnHand" + EXCLUDED."quantityOnHand" >= "InventoryStock"."quantityReserved"
+            RETURNING "id", "status", "quantityOnHand", "quantityReserved"
+          `
+        : await transaction.$queryRaw<StockCounts[]>`
+            UPDATE "InventoryStock"
+            SET "quantityOnHand" = "quantityOnHand" + ${input.delta},
+                "updatedAt" = CURRENT_TIMESTAMP
+            WHERE "warehouseId" = ${warehouse.id}
+              AND "variantId" = ${variant.id}
+              AND "status" = 'ACTIVE'
+              AND "quantityOnHand" + ${input.delta} >= "quantityReserved"
+            RETURNING "id", "status", "quantityOnHand", "quantityReserved"
+          `;
     const stock = rows[0];
     if (!stock) {
       throw new AuthError(
-        'INSUFFICIENT_INVENTORY',
-        'Adjustment would reduce stock below the reserved quantity',
+        'INVENTORY_UNAVAILABLE',
+        'Inventory is suspended or the adjustment would reduce stock below reserved quantity',
         409,
       );
     }
@@ -122,7 +149,7 @@ export async function listInventoryHandler(req: Request, res: Response): Promise
         },
       },
       include: {
-        warehouse: { select: { id: true, name: true, isDefault: true } },
+        warehouse: { select: { id: true, name: true, code: true, isDefault: true, status: true } },
         variant: {
           select: {
             id: true,
@@ -136,7 +163,7 @@ export async function listInventoryHandler(req: Request, res: Response): Promise
     });
     res.status(200).json({
       data: rows.map((row) => ({
-        ...stockResponse(row),
+        ...stockResponse(row, row.warehouse.status),
         warehouse: row.warehouse,
         variant: row.variant,
       })),
@@ -178,10 +205,13 @@ export async function adjustInventoryHandler(req: Request, res: Response): Promi
     } else {
       const warehouse = await prisma.warehouse.findFirst({
         where: { businessId, isDefault: true },
-        select: { id: true },
+        select: { id: true, status: true },
       });
       if (!warehouse)
         throw new AuthError('WAREHOUSE_REQUIRED', 'A default warehouse is required', 422);
+      if (warehouse.status !== 'ACTIVE') {
+        throw new AuthError('WAREHOUSE_SUSPENDED', 'The default warehouse is suspended', 409);
+      }
       resolvedWarehouseId = warehouse.id;
     }
     const stock = await adjustInventory({
@@ -217,7 +247,7 @@ export async function getInventoryLedgerHandler(req: Request, res: Response): Pr
     if (!variant) throw new AuthError('NOT_FOUND', 'Product variant was not found', 404);
     const warehouse = await prisma.warehouse.findFirst({
       where: { businessId },
-      select: { id: true, name: true, isDefault: true },
+      select: { id: true, name: true, code: true, isDefault: true, status: true },
     });
     if (!warehouse)
       throw new AuthError('WAREHOUSE_REQUIRED', 'A default warehouse is required', 422);
@@ -226,8 +256,14 @@ export async function getInventoryLedgerHandler(req: Request, res: Response): Pr
       include: { ledger: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } },
     });
     const quantities = stock
-      ? stockResponse(stock)
-      : { id: null, quantityOnHand: 0, quantityReserved: 0, availableQuantity: 0 };
+      ? stockResponse(stock, warehouse.status)
+      : {
+          id: null,
+          status: 'ACTIVE' as const,
+          quantityOnHand: 0,
+          quantityReserved: 0,
+          availableQuantity: 0,
+        };
     res.status(200).json({
       data: {
         variant,

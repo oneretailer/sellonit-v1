@@ -20,6 +20,7 @@ apps/api/src/generated/
 
 # Test / coverage
 coverage/
+.data/
 
 # Logs
 *.log

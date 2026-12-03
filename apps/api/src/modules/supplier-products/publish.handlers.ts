@@ -79,11 +79,19 @@ export async function publishProductHandler(req: Request, res: Response): Promis
 
       const warehouse = await transaction.warehouse.findFirst({
         where: { businessId: requestedBusinessId, isDefault: true },
+        select: { id: true, status: true },
       });
       if (!warehouse) {
         throw new AuthError(
           'DEFAULT_WAREHOUSE_REQUIRED',
           'A default warehouse is required to publish',
+          422,
+        );
+      }
+      if (warehouse.status !== 'ACTIVE') {
+        throw new AuthError(
+          'DEFAULT_WAREHOUSE_REQUIRED',
+          'The default warehouse must be active to publish',
           422,
         );
       }

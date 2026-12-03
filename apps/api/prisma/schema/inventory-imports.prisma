@@ -1,0 +1,44 @@
+enum InventoryImportStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
+model InventoryImportJob {
+  id              String                @id @default(uuid())
+  businessId      String
+  createdByUserId String
+  originalName    String
+  storageKey      String                @unique
+  status          InventoryImportStatus @default(QUEUED)
+  totalRows       Int
+  processedRows   Int                   @default(0)
+  lastProcessedRow Int                  @default(1)
+  successfulRows  Int                   @default(0)
+  errorRows       Int                   @default(0)
+  failureMessage  String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  startedAt       DateTime?
+  completedAt     DateTime?
+  business        Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdBy       User                  @relation("InventoryImportCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  rowErrors       InventoryImportRowError[]
+
+  @@index([businessId, createdAt])
+  @@index([status, createdAt])
+}
+
+model InventoryImportRowError {
+  id        String            @id @default(uuid())
+  jobId     String
+  rowNumber Int
+  sku       String?
+  message   String
+  createdAt DateTime          @default(now())
+  job       InventoryImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, rowNumber])
+}

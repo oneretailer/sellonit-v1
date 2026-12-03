@@ -4108,7 +4108,7 @@ export interface paths {
         put?: never;
         /**
          * Change a business subscription plan
-         * @description Requires admin:write. The requested plan transition must be seeded as allowed.
+         * @description Requires admin:write. The requested plan transition must be seeded as allowed. A downgrade suspends excess active warehouses with statusReason PLAN_LIMIT; increasing capacity restores eligible PLAN_LIMIT warehouses.
          */
         post: {
             parameters: {
@@ -4250,7 +4250,7 @@ export interface paths {
         };
         /**
          * List supplier warehouses
-         * @description Requires product:read and membership in the supplier business. Each business has one warehouse; new businesses receive MAIN automatically.
+         * @description Requires product:read and membership in the supplier business. Warehouses are never deleted; each business receives the default MAIN warehouse at creation, including existing businesses when this migration is applied. Active warehouses are capped by the active plan's maxWarehouses value (both plans start at 1).
          */
         get: {
             parameters: {
@@ -4282,8 +4282,8 @@ export interface paths {
         };
         put?: never;
         /**
-         * Create the supplier's warehouse
-         * @description Requires product:write and supplier business ownership. A business may have only one warehouse. If a legacy business has none, the created warehouse becomes its default.
+         * Create a supplier warehouse
+         * @description Requires product:write and supplier business ownership. Active warehouse count cannot exceed the active plan's maxWarehouses value. If a legacy business has no warehouse, it receives the default MAIN warehouse.
          */
         post: {
             parameters: {
@@ -4344,7 +4344,7 @@ export interface paths {
         head?: never;
         /**
          * Update the supplier warehouse
-         * @description Requires product:write and supplier business ownership. The sole warehouse must remain the default.
+         * @description Requires product:write and supplier business ownership. Updates the warehouse name, unique business-scoped code, address, or state.
          */
         patch: {
             parameters: {
@@ -4383,6 +4383,116 @@ export interface paths {
         };
         trace?: never;
     };
+    "/supplier/warehouses/{warehouseId}/suspend": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                warehouseId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend a warehouse
+         * @description Suspended warehouses retain stock but provide zero available quantity and reject manual adjustments. The default MAIN warehouse cannot be suspended.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    warehouseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Warehouse suspended */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceWarehouse"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/warehouses/{warehouseId}/activate": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                warehouseId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate a suspended warehouse
+         * @description Reactivation is rejected if it would exceed the active plan's maxWarehouses limit.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    warehouseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Warehouse active */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["WorkspaceWarehouse"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supplier/inventory": {
         parameters: {
             query?: never;
@@ -4392,7 +4502,7 @@ export interface paths {
         };
         /**
          * List supplier stock
-         * @description Requires product:read and membership in the supplier business. Available quantity is on-hand minus reserved quantity.
+         * @description Requires product:read and membership in the supplier business. Active inventory in active warehouses reports on-hand minus reserved; suspended inventory or warehouses report zero available quantity.
          */
         get: {
             parameters: {
@@ -4443,7 +4553,7 @@ export interface paths {
         put?: never;
         /**
          * Adjust supplier stock
-         * @description Requires product:write and supplier business ownership. Stock and its append-only ledger row are written atomically; adjustments cannot reduce on-hand stock below reserved quantity.
+         * @description Requires product:write and supplier business ownership. Stock and its append-only ledger row are written atomically; adjustments cannot reduce on-hand stock below reserved quantity and are rejected for suspended suppliers, inventory, or warehouses.
          */
         post: {
             parameters: {
@@ -4479,6 +4589,134 @@ export interface paths {
                 422: components["responses"]["ValidationError"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/inventory/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a supplier stock CSV import
+         * @description Requires product:write and supplier business ownership. Accepts a UTF-8 CSV with sku,warehouse_code,quantity columns, up to 5 MB and 5,000 data rows. Quantities are absolute on-hand totals. The file is stored and queued; stock is processed asynchronously by the worker.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: binary */
+                        file: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Import accepted for background processing */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["InventoryImportAccepted"];
+                        };
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description CSV file exceeds the 5 MB limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description File is not a supported CSV */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                422: components["responses"]["ValidationError"];
+                503: components["responses"]["ServiceUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/inventory/imports/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get supplier stock CSV import status
+         * @description Requires product:write and supplier business ownership. Returns row errors after the job reaches a terminal status.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    jobId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current import state and final row errors */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["InventoryImportJobStatus"];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5380,13 +5618,23 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        /** @enum {string} */
+        WarehouseStatus: "ACTIVE" | "SUSPENDED";
+        /** @enum {string} */
+        InventoryStatus: "ACTIVE" | "SUSPENDED";
         WorkspaceWarehouse: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             businessId: string;
             name: string;
+            code: string;
+            address?: string | null;
+            state?: string | null;
             isDefault: boolean;
+            status: components["schemas"]["WarehouseStatus"];
+            /** @enum {string|null} */
+            statusReason?: "MANUAL" | "PLAN_LIMIT" | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5396,13 +5644,18 @@ export interface components {
             /** Format: uuid */
             businessId?: string;
             name: string;
+            /** @description Optional only when creating the legacy business's first MAIN warehouse. */
+            code?: string;
+            address?: string | null;
+            state?: string | null;
         };
         UpdateWorkspaceWarehouseRequest: {
             /** Format: uuid */
             businessId?: string;
             name?: string;
-            /** @constant */
-            isDefault?: true;
+            code?: string;
+            address?: string | null;
+            state?: string | null;
         };
         WorkspaceInventoryAdjustmentRequest: {
             /** Format: uuid */
@@ -5417,6 +5670,7 @@ export interface components {
         WorkspaceInventoryStockCounts: {
             /** Format: uuid */
             id: string;
+            status: components["schemas"]["InventoryStatus"];
             quantityOnHand: number;
             quantityReserved: number;
             availableQuantity: number;
@@ -5437,7 +5691,9 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 name: string;
+                code: string;
                 isDefault: boolean;
+                status: components["schemas"]["WarehouseStatus"];
             };
             variant: components["schemas"]["WorkspaceInventoryVariant"];
         };
@@ -5456,6 +5712,7 @@ export interface components {
         WorkspaceInventoryLedger: {
             /** Format: uuid */
             id: string | null;
+            status: components["schemas"]["InventoryStatus"];
             quantityOnHand: number;
             quantityReserved: number;
             availableQuantity: number;
@@ -5464,9 +5721,43 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 name: string;
+                code: string;
                 isDefault: boolean;
+                status: components["schemas"]["WarehouseStatus"];
             };
             entries: components["schemas"]["WorkspaceInventoryLedgerEntry"][];
+        };
+        /** @enum {string} */
+        InventoryImportStatus: "QUEUED" | "PROCESSING" | "COMPLETED" | "COMPLETED_WITH_ERRORS" | "FAILED";
+        InventoryImportAccepted: {
+            /** Format: uuid */
+            jobId: string;
+            /** @constant */
+            status: "QUEUED";
+            totalRows: number;
+            /** @constant */
+            processedRows: 0;
+            /** @constant */
+            successfulRows: 0;
+            /** @constant */
+            errorRows: 0;
+        };
+        InventoryImportRowError: {
+            rowNumber: number;
+            sku: string | null;
+            message: string;
+        };
+        InventoryImportJobStatus: {
+            /** Format: uuid */
+            jobId: string;
+            status: components["schemas"]["InventoryImportStatus"];
+            fileName: string;
+            totalRows: number;
+            processedRows: number;
+            successfulRows: number;
+            errorRows: number;
+            failureMessage: string | null;
+            errors: components["schemas"]["InventoryImportRowError"][];
         };
         Fulfillment: {
             /** Format: uuid */

@@ -26,11 +26,18 @@ platform.
   configuration in Nigerian kobo, and guarded product publishing. Publishing
   requires an approved supplier, a valid priced variant, and a default
   warehouse. Publishing is recorded in the audit log.
-- **Supplier warehouses and stock:** new businesses receive one default `MAIN`
-  warehouse. Suppliers can rename it, but a business is limited to one
-  warehouse. Stock adjustments update on-hand quantities and append a ledger
-  entry in one database transaction; concurrent adjustments are applied
-  atomically.
+- **Supplier warehouses and stock:** every business receives a default `MAIN`
+  warehouse; the warehouse migration backfills existing businesses. Warehouses
+  have business-unique codes, optional addresses and states, and can be
+  suspended but not deleted. Active warehouse capacity comes from the
+  subscription plan (`maxWarehouses`, currently 1 on both plans); downgrades
+  suspend excess warehouses with `PLAN_LIMIT`, and eligible warehouses are
+  restored when capacity increases. Suspended warehouses retain stock but
+  report zero available quantity and reject adjustments. Suspending a supplier
+  suspends its inventory; reinstatement reactivates it. Stock adjustments and
+  ledger entries are atomic, including concurrent updates. CSV imports are
+  queued as background jobs, set absolute stock totals, checkpoint every
+  200-row transaction, and retain row-level errors without blocking valid rows.
 - **Commerce rules:** unit-tested retail-price floor/ceiling validation and
   pure order lifecycle guards for payment, fulfilment, shipment, settlement,
   escrow, and final order completion. These guards define allowed state
@@ -44,17 +51,17 @@ does not check database or Redis connectivity.
 
 All routes are mounted under `/api/v1`.
 
-| Area              | Routes                                                                                                                                                                                                                                                                                                                              | Access / capability                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Health            | `GET /health`, `GET /health/ready`                                                                                                                                                                                                                                                                                                  | Liveness and readiness responses                                                                     |
-| Identity          | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `POST /auth/verify-email`, `POST /auth/verify-email-and-login`, `GET /auth/verify-email/:token`, `POST /auth/verify-phone`, `POST /auth/send-phone-verification`, `POST /auth/forgot-password`, `POST /auth/verification-codes/verify`, `POST /auth/reset-password` | Registration, login/logout, session revocation, verification, and password reset                     |
-| Current user      | `GET /me`, `PATCH /auth/me`, `PUT /auth/business-intent`                                                                                                                                                                                                                                                                            | Authenticated profile and onboarding intent                                                          |
-| Businesses        | `GET /businesses`, `POST /businesses`                                                                                                                                                                                                                                                                                               | Authenticated user's business memberships                                                            |
-| Supplier profile  | `GET/PUT /supplier/profile`, `POST /supplier/profile/submit`; also available under `/supplier/:businessId/profile` and `/supplier/:businessId/profile/submit`                                                                                                                                                                       | Supplier membership required                                                                         |
-| Supplier products | `GET/POST /supplier/products`, `GET/PATCH /supplier/products/:id`, `PUT /supplier/products/:id/pricing-rule`, `POST /supplier/products/:productId/publish`                                                                                                                                                                          | Requires `X-Business-Id` (or request `businessId` where supported) and product/pricing permissions   |
-| Warehouses        | `GET/POST /supplier/warehouses`, `PATCH /supplier/warehouses/:warehouseId`                                                                                                                                                                                                                                                          | One per supplier business; `MAIN` is created with each new business                                  |
-| Inventory         | `GET /supplier/inventory`, `POST /supplier/inventory/adjustments`, `GET /supplier/inventory/:variantId/ledger`                                                                                                                                                                                                                      | Stock is scoped to the supplier business and `MAIN`; adjustments are transactional and ledger-backed |
-| Admin             | `GET /admin/suppliers`, `GET /admin/suppliers/:id`, `POST /admin/suppliers/:id/{approve,reject,suspend,reinstate}`, `POST /admin/businesses/:id/subscription/change`                                                                                                                                                                | Requires the corresponding admin read/write permission                                               |
+| Area              | Routes                                                                                                                                                                                                                                                                                                                              | Access / capability                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Health            | `GET /health`, `GET /health/ready`                                                                                                                                                                                                                                                                                                  | Liveness and readiness responses                                                                            |
+| Identity          | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `POST /auth/verify-email`, `POST /auth/verify-email-and-login`, `GET /auth/verify-email/:token`, `POST /auth/verify-phone`, `POST /auth/send-phone-verification`, `POST /auth/forgot-password`, `POST /auth/verification-codes/verify`, `POST /auth/reset-password` | Registration, login/logout, session revocation, verification, and password reset                            |
+| Current user      | `GET /me`, `PATCH /auth/me`, `PUT /auth/business-intent`                                                                                                                                                                                                                                                                            | Authenticated profile and onboarding intent                                                                 |
+| Businesses        | `GET /businesses`, `POST /businesses`                                                                                                                                                                                                                                                                                               | Authenticated user's business memberships                                                                   |
+| Supplier profile  | `GET/PUT /supplier/profile`, `POST /supplier/profile/submit`; also available under `/supplier/:businessId/profile` and `/supplier/:businessId/profile/submit`                                                                                                                                                                       | Supplier membership required                                                                                |
+| Supplier products | `GET/POST /supplier/products`, `GET/PATCH /supplier/products/:id`, `PUT /supplier/products/:id/pricing-rule`, `POST /supplier/products/:productId/publish`                                                                                                                                                                          | Requires `X-Business-Id` (or request `businessId` where supported) and product/pricing permissions          |
+| Warehouses        | `GET/POST /supplier/warehouses`, `PATCH /supplier/warehouses/:warehouseId`, `POST .../:warehouseId/{suspend,activate}`                                                                                                                                                                                                              | Plan-limited active warehouses; `MAIN` is default and cannot be suspended                                   |
+| Inventory         | `GET /supplier/inventory`, `POST /supplier/inventory/adjustments`, `GET /supplier/inventory/:variantId/ledger`, `POST /supplier/inventory/import`, `GET /supplier/inventory/imports/:jobId`                                                                                                                                         | CSV uploads return `202`; BullMQ worker sets absolute counts in 200-row transactions and reports row errors |
+| Admin             | `GET /admin/suppliers`, `GET /admin/suppliers/:id`, `POST /admin/suppliers/:id/{approve,reject,suspend,reinstate}`, `POST /admin/businesses/:id/subscription/change`                                                                                                                                                                | Requires the corresponding admin read/write permission                                                      |
 
 Protected endpoints use session authentication. Admin and catalogue routes also
 apply permission checks; supplier operations additionally verify business
@@ -76,13 +83,18 @@ are generated into `packages/shared/src/api.d.ts` with `npm run generate:api`.
 ## Current scope and next work
 
 The API does **not** yet provide implemented order, checkout, payment-provider
-webhook, inventory-reservation, shipment, or settlement endpoints. The
-implemented inventory routes support supplier stock listing and manual
-adjustments; they do not reserve stock for orders. The tested commercial
-lifecycle module is a set of pure transition and eligibility functions, not a
-persistence or provider integration. Those capabilities remain future backend
-work. The root OpenAPI contract should be kept aligned as the implemented route
-surface evolves.
+webhook, inventory-reservation, shipment, or settlement endpoints. Inventory
+CSV imports update on-hand quantities but do not reserve stock for orders. The
+tested commercial lifecycle module is a set of pure transition and eligibility
+functions, not a persistence or provider integration. Those capabilities
+remain future backend work. The root OpenAPI contract should be kept aligned as
+the implemented route surface evolves.
+
+CSV uploads use local disk storage by default (`.data/inventory-imports` from
+the repository root). Docker Compose shares a volume between the API and worker.
+For production, set `IMPORT_STORAGE_DRIVER=s3` and configure the `IMPORT_S3_*`
+environment variables; an S3-compatible endpoint can be supplied for MinIO or
+other compatible object stores.
 
 ## Resume-ready summary
 

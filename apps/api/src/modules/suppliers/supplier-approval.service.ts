@@ -104,9 +104,17 @@ export class SupplierApprovalService {
           where: { id: businessId },
           data: { status: 'SUSPENDED' },
         });
+        await transaction.inventoryStock.updateMany({
+          where: { warehouse: { businessId } },
+          data: { status: 'SUSPENDED' },
+        });
       } else if (action === 'REINSTATED') {
         await transaction.business.update({
           where: { id: businessId },
+          data: { status: 'ACTIVE' },
+        });
+        await transaction.inventoryStock.updateMany({
+          where: { warehouse: { businessId } },
           data: { status: 'ACTIVE' },
         });
       }

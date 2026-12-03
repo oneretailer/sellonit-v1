@@ -15,6 +15,14 @@ x-app-env: &app-env
   NODE_ENV: ${NODE_ENV:-development}
   DATABASE_URL: postgresql://${POSTGRES_USER:-sellonit}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-sellonit}?schema=public
   REDIS_URL: redis://redis:6379
+  IMPORT_STORAGE_DRIVER: ${IMPORT_STORAGE_DRIVER:-local}
+  IMPORT_LOCAL_STORAGE_DIR: ${IMPORT_LOCAL_STORAGE_DIR:-/data/imports}
+  IMPORT_S3_BUCKET: ${IMPORT_S3_BUCKET:-}
+  IMPORT_S3_REGION: ${IMPORT_S3_REGION:-us-east-1}
+  IMPORT_S3_ENDPOINT: ${IMPORT_S3_ENDPOINT:-}
+  IMPORT_S3_ACCESS_KEY_ID: ${IMPORT_S3_ACCESS_KEY_ID:-}
+  IMPORT_S3_SECRET_ACCESS_KEY: ${IMPORT_S3_SECRET_ACCESS_KEY:-}
+  IMPORT_S3_FORCE_PATH_STYLE: ${IMPORT_S3_FORCE_PATH_STYLE:-true}
 
 services:
   postgres:
@@ -83,6 +91,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    volumes:
+      - inventory-imports:/data/imports
 
   worker:
     profiles: [apps]
@@ -90,9 +100,7 @@ services:
       context: .
       dockerfile: apps/worker/Dockerfile
       target: runtime
-    # The worker entry point has no jobs yet and exits right away; on-failure
-    # avoids a restart loop. Switch to unless-stopped once it runs BullMQ workers.
-    restart: on-failure
+    restart: unless-stopped
     environment:
       <<: *app-env
     depends_on:
@@ -100,6 +108,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - inventory-imports:/data/imports
 
   web:
     profiles: [apps]
@@ -120,3 +130,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  inventory-imports:

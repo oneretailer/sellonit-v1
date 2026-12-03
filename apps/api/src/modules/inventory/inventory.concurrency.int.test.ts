@@ -53,7 +53,7 @@ describe('inventory adjustment concurrency', () => {
         ownerId: user.id,
         type: 'SUPPLIER',
         memberships: { create: { userId: user.id, role: 'OWNER' } },
-        warehouses: { create: { name: 'MAIN', isDefault: true } },
+        warehouses: { create: { name: 'MAIN', code: 'MAIN', isDefault: true } },
       },
       include: { warehouses: true },
     });
@@ -102,5 +102,27 @@ describe('inventory adjustment concurrency', () => {
     const ledgerRows = await prisma.inventoryLedger.count({ where: { stockId: stock.id } });
     expect(stock.quantityOnHand).toBe(20);
     expect(ledgerRows).toBe(20);
+  });
+
+  it('applies a negative adjustment to existing stock and records its ledger row', async () => {
+    const { res, result } = response();
+    await adjustInventoryHandler(
+      request(userId, {
+        businessId,
+        warehouseId,
+        variantId,
+        delta: -2,
+        reason: 'NEGATIVE_ADJUSTMENT_TEST',
+      }),
+      res,
+    );
+
+    expect(result.statusCode).toBe(200);
+    const stock = await prisma.inventoryStock.findUniqueOrThrow({
+      where: { warehouseId_variantId: { warehouseId, variantId } },
+    });
+    const ledgerRows = await prisma.inventoryLedger.count({ where: { stockId: stock.id } });
+    expect(stock.quantityOnHand).toBe(18);
+    expect(ledgerRows).toBe(21);
   });
 });
