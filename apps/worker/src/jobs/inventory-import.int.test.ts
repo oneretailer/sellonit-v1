@@ -18,18 +18,18 @@ describe('inventory CSV import worker', () => {
 
   beforeAll(async () => {
     await workerDatabase.query(
-      `INSERT INTO "User" ("id", "firstName", "lastName", "email", "passwordHash")
-       VALUES ($1, 'Import', 'Worker', $2, 'unused')`,
+      `INSERT INTO "User" ("id", "firstName", "lastName", "email", "passwordHash", "updatedAt")
+       VALUES ($1, 'Import', 'Worker', $2, 'unused', CURRENT_TIMESTAMP)`,
       [userId, `inventory-import-${suffix}@example.test`],
     );
     await workerDatabase.query(
-      `INSERT INTO "Business" ("id", "name", "slug", "ownerId", "type")
-       VALUES ($1, 'CSV Import Test', $2, $3, 'SUPPLIER')`,
+      `INSERT INTO "Business" ("id", "name", "slug", "ownerId", "type", "updatedAt")
+       VALUES ($1, 'CSV Import Test', $2, $3, 'SUPPLIER', CURRENT_TIMESTAMP)`,
       [businessId, `csv-import-${suffix}`, userId],
     );
     await workerDatabase.query(
-      `INSERT INTO "Product" ("id", "businessId", "name")
-       VALUES ($1, $2, 'CSV import test product')`,
+      `INSERT INTO "Product" ("id", "businessId", "name", "updatedAt")
+       VALUES ($1, $2, 'CSV import test product', CURRENT_TIMESTAMP)`,
       [productId, businessId],
     );
     await workerDatabase.query(
@@ -38,14 +38,14 @@ describe('inventory CSV import worker', () => {
       [variantId, productId, businessId],
     );
     await workerDatabase.query(
-      `INSERT INTO "Warehouse" ("id", "businessId", "name", "code", "isDefault")
-       VALUES ($1, $2, 'MAIN', 'MAIN', true)`,
+      `INSERT INTO "Warehouse" ("id", "businessId", "name", "code", "isDefault", "updatedAt")
+       VALUES ($1, $2, 'MAIN', 'MAIN', true, CURRENT_TIMESTAMP)`,
       [warehouseId, businessId],
     );
     await workerDatabase.query(
       `INSERT INTO "InventoryStock"
-         ("id", "warehouseId", "variantId", "quantityOnHand", "quantityReserved")
-       VALUES ($1, $2, $3, 5, 2)`,
+         ("id", "warehouseId", "variantId", "quantityOnHand", "quantityReserved", "updatedAt")
+       VALUES ($1, $2, $3, 5, 2, CURRENT_TIMESTAMP)`,
       [randomUUID(), warehouseId, variantId],
     );
     created = true;
