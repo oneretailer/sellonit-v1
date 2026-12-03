@@ -63,7 +63,7 @@ describe('inventory CSV import worker', () => {
     const csv = [
       'sku,warehouse_code,quantity',
       'AFR-RICE-50KG,MAIN,9',
-      'AFR-RICE-50KG,IKEJA,4',
+      'AFR-RICE-50KG,UNKNOWN-WAREHOUSE,4',
       'UNKNOWN-SKU,MAIN,12',
       'AFR-RICE-50KG,MAIN,1',
       'AFR-RICE-50KG,MAIN,9',
@@ -96,8 +96,8 @@ describe('inventory CSV import worker', () => {
     expect(completed.rows[0]).toMatchObject({
       status: 'COMPLETED_WITH_ERRORS',
       processedRows: 5,
-      successfulRows: 3,
-      errorRows: 2,
+      successfulRows: 2,
+      errorRows: 3,
       lastProcessedRow: 6,
     });
     const stockRows = await workerDatabase.query<{
@@ -111,16 +111,13 @@ describe('inventory CSV import worker', () => {
         WHERE stock."variantId" = $1 ORDER BY warehouse."code"`,
       [variantId],
     );
-    expect(stockRows.rows).toEqual([
-      { code: 'IKEJA', quantityOnHand: 4, quantityReserved: 0 },
-      { code: 'MAIN', quantityOnHand: 9, quantityReserved: 2 },
-    ]);
+    expect(stockRows.rows).toEqual([{ code: 'MAIN', quantityOnHand: 9, quantityReserved: 2 }]);
     const rowErrors = await workerDatabase.query<{ rowNumber: number }>(
       `SELECT "rowNumber" FROM "InventoryImportRowError"
         WHERE "jobId" = $1 ORDER BY "rowNumber"`,
       [importJobId],
     );
-    expect(rowErrors.rows.map((row) => row.rowNumber)).toEqual([4, 5]);
+    expect(rowErrors.rows.map((row) => row.rowNumber)).toEqual([3, 4, 5]);
     const ledger = await workerDatabase.query<{ delta: number }>(
       `SELECT "delta" FROM "InventoryLedger"
         WHERE "stockId" IN (
@@ -129,7 +126,7 @@ describe('inventory CSV import worker', () => {
         ORDER BY "delta"`,
       [variantId],
     );
-    expect(ledger.rows.map((row) => row.delta)).toEqual([4, 4]);
+    expect(ledger.rows.map((row) => row.delta)).toEqual([4]);
 
     const resumeCsv = [
       'sku,warehouse_code,quantity',
