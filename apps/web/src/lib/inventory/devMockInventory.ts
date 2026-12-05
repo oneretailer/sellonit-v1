@@ -18,7 +18,25 @@ import type {
   Paginated,
   StockAdjustmentInput,
   ValidateCsvOptions,
+  WarehouseStatus,
+  WorkspaceWarehouse,
 } from './types';
+
+export const SAMPLE_WAREHOUSES: readonly WorkspaceWarehouse[] = [
+  {
+    id: 'wh-main-1',
+    businessId: 'biz-1',
+    name: 'MAIN',
+    code: 'MAIN',
+    address: '14 Marina Road, Lagos Island',
+    state: 'Lagos',
+    isDefault: true,
+    status: 'ACTIVE',
+    statusReason: null,
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-01T00:00:00.000Z',
+  },
+] as const;
 
 export const SAMPLE_INVENTORY_ITEMS: readonly InventoryItem[] = [
   {
@@ -83,7 +101,9 @@ export function isDevInventoryMockEnabled(): boolean {
 }
 
 const storeByBusiness = new Map<string, InventoryItem[]>();
+const warehousesByBusiness = new Map<string, WorkspaceWarehouse[]>();
 let csvImportSeq = 0;
+let warehouseSeq = 1;
 
 function rowsForBusiness(businessId: string | null): InventoryItem[] {
   const key = businessId ?? '__default__';
@@ -95,19 +115,36 @@ function rowsForBusiness(businessId: string | null): InventoryItem[] {
   return rows;
 }
 
+function warehousesFor(businessId: string | null): WorkspaceWarehouse[] {
+  const key = businessId ?? '__default__';
+  let list = warehousesByBusiness.get(key);
+  if (!list) {
+    list = SAMPLE_WAREHOUSES.map((item) => ({
+      ...item,
+      businessId: businessId ?? item.businessId,
+    }));
+    warehousesByBusiness.set(key, list);
+  }
+  return list;
+}
+
 export const devMockInventory = {
   list(businessId: string | null, params: InventoryListParams): Promise<Paginated<InventoryItem>> {
     const allRows = rowsForBusiness(businessId);
     const query = params.q?.trim().toLowerCase() ?? '';
     const status = params.status ?? 'all';
     const filtered = allRows.filter((row) => {
+      if (params.warehouseId && row.warehouseId && row.warehouseId !== params.warehouseId) {
+        return false;
+      }
       if (status === 'low' && row.stockStatus !== 'low-stock') return false;
       if (status === 'out' && row.stockStatus !== 'out-of-stock') return false;
       if (status === 'in' && row.stockStatus !== 'in-stock') return false;
       if (query) {
         const matchesName = row.name.toLowerCase().includes(query);
         const matchesSku = row.sku.toLowerCase().includes(query);
-        if (!matchesName && !matchesSku) return false;
+        const matchesSupplierSku = (row.supplierSku ?? '').toLowerCase().includes(query);
+        if (!matchesName && !matchesSku && !matchesSupplierSku) return false;
       }
       return true;
     });
@@ -126,8 +163,10 @@ export const devMockInventory = {
     });
   },
 
-  summary(businessId: string | null): Promise<InventorySummary> {
-    const allRows = rowsForBusiness(businessId);
+  summary(businessId: string | null, warehouseId?: string): Promise<InventorySummary> {
+    const allRows = rowsForBusiness(businessId).filter(
+      (row) => !warehouseId || !row.warehouseId || row.warehouseId === warehouseId,
+    );
     return Promise.resolve({
       total: allRows.length,
       low: allRows.filter((row) => row.stockStatus === 'low-stock').length,
@@ -142,7 +181,9 @@ export const devMockInventory = {
     input: StockAdjustmentInput,
   ): Promise<InventoryItem> {
     const allRows = rowsForBusiness(businessId);
-    const target = allRows.find((row) => row.productId === productId);
+    const target = allRows.find(
+      (row) => row.variantId === (input.variantId ?? productId) || row.productId === productId,
+    );
     if (!target) {
       return Promise.reject(new ApiError(404, 'NOT_FOUND', 'Product not found.'));
     }
@@ -163,6 +204,87 @@ export const devMockInventory = {
     }
     target.availableQuantity = nextAvailable;
     target.stockStatus = resolveInventoryStockStatus(nextAvailable);
+    return Promise.resolve({ ...target });
+  },
+
+  listWarehouses(businessId: string | null): Promise<WorkspaceWarehouse[]> {
+    return Promise.resolve(warehousesFor(businessId).map((item) => ({ ...item })));
+  },
+
+  createWarehouse(
+    businessId: string | null,
+    input: { name: string; code?: string; address?: string | null; state?: string | null },
+  ): Promise<WorkspaceWarehouse> {
+    const list = warehousesFor(businessId);
+    const code = (input.code?.trim() || 'WH-NEW').toUpperCase();
+    if (list.some((item) => item.code.toUpperCase() === code)) {
+      return Promise.reject(
+        new ApiError(409, 'DUPLICATE_WAREHOUSE_CODE', 'Warehouse code already exists'),
+      );
+    }
+    warehouseSeq += 1;
+    const now = new Date().toISOString();
+    const created: WorkspaceWarehouse = {
+      id: `wh-dev-${warehouseSeq}`,
+      businessId: businessId ?? 'biz-1',
+      name: input.name.trim(),
+      code,
+      address: input.address ?? null,
+      state: input.state ?? null,
+      isDefault: list.length === 0,
+      status: 'ACTIVE',
+      statusReason: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    list.push(created);
+    return Promise.resolve({ ...created });
+  },
+
+  updateWarehouse(
+    businessId: string | null,
+    warehouseId: string,
+    input: { name?: string; code?: string; address?: string | null; state?: string | null },
+  ): Promise<WorkspaceWarehouse> {
+    const list = warehousesFor(businessId);
+    const target = list.find((item) => item.id === warehouseId);
+    if (!target) {
+      return Promise.reject(new ApiError(404, 'NOT_FOUND', 'Warehouse was not found'));
+    }
+    if (input.code !== undefined) {
+      const nextCode = input.code.trim().toUpperCase();
+      if (target.isDefault && nextCode !== 'MAIN') {
+        return Promise.reject(
+          new ApiError(422, 'VALIDATION_ERROR', 'The default warehouse code must remain MAIN'),
+        );
+      }
+      target.code = nextCode;
+    }
+    if (input.name !== undefined) target.name = input.name.trim();
+    if (input.address !== undefined) target.address = input.address;
+    if (input.state !== undefined) target.state = input.state;
+    target.updatedAt = new Date().toISOString();
+    return Promise.resolve({ ...target });
+  },
+
+  setWarehouseStatus(
+    businessId: string | null,
+    warehouseId: string,
+    status: WarehouseStatus,
+  ): Promise<WorkspaceWarehouse> {
+    const list = warehousesFor(businessId);
+    const target = list.find((item) => item.id === warehouseId);
+    if (!target) {
+      return Promise.reject(new ApiError(404, 'NOT_FOUND', 'Warehouse was not found'));
+    }
+    if (status === 'SUSPENDED' && target.isDefault) {
+      return Promise.reject(
+        new ApiError(409, 'DEFAULT_WAREHOUSE_REQUIRED', 'The MAIN warehouse cannot be suspended'),
+      );
+    }
+    target.status = status;
+    target.statusReason = status === 'SUSPENDED' ? 'MANUAL' : null;
+    target.updatedAt = new Date().toISOString();
     return Promise.resolve({ ...target });
   },
 

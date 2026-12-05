@@ -4,6 +4,7 @@ import type {
   CsvImportRowError,
   CsvImportRowPreview,
   CsvImportValidationResult,
+  InventoryItem,
 } from './types';
 
 export type StockAdjustmentValidation =
@@ -51,9 +52,6 @@ export type ProposedChangeCopy = {
 
 /**
  * Live preview copy for the Adjust Stock dialog's Proposed Change box.
- * - Empty input: "Proposed change: —" / "A quantity is required to continue."
- * - Invalid input: "Proposed change: —" / "Enter a quantity to review your change."
- * - Valid increase/decrease: singular "1 unit" vs plural "N units".
  */
 export function formatProposedChange({
   direction,
@@ -97,6 +95,50 @@ export function formatProposedChange({
   };
 }
 
+export type WarehouseFormValues = {
+  name: string;
+  code: string;
+  address: string;
+  state: string;
+};
+
+export type WarehouseFieldErrors = Partial<Record<keyof WarehouseFormValues, string>>;
+
+const WAREHOUSE_CODE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/;
+
+export function validateWarehouseForm(
+  values: WarehouseFormValues,
+  options: { isDefault?: boolean } = {},
+): WarehouseFieldErrors {
+  const errors: WarehouseFieldErrors = {};
+  const name = values.name.trim();
+  const code = values.code.trim().toUpperCase();
+  const address = values.address.trim();
+  const state = values.state.trim();
+
+  if (!name) {
+    errors.name = 'Enter a warehouse name.';
+  } else if (name.length > 100) {
+    errors.name = 'Use at most 100 characters.';
+  }
+
+  if (!code) {
+    errors.code = 'Enter a warehouse code.';
+  } else if (!WAREHOUSE_CODE_PATTERN.test(code)) {
+    errors.code = 'Use 1–32 letters, numbers, underscores, or hyphens.';
+  } else if (options.isDefault && code !== 'MAIN') {
+    errors.code = 'The default warehouse code must remain MAIN.';
+  }
+
+  if (address.length > 500) {
+    errors.address = 'Use at most 500 characters.';
+  }
+  if (state.length > 100) {
+    errors.state = 'Use at most 100 characters.';
+  }
+  return errors;
+}
+
 function stripCellQuotes(cell: string): string {
   const trimmed = cell.trim();
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
@@ -105,9 +147,40 @@ function stripCellQuotes(cell: string): string {
   return trimmed;
 }
 
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
 /**
- * Parses and validates a supplier stock CSV (`sku,quantity` / `sku,available_quantity`).
- * Used by the dev mock adapter and client-side preflight tests.
+ * Generates a UTF-8 CSV template matching PR #21 (`sku,warehouse_code,quantity`).
+ */
+export function buildInventoryCsvTemplate(
+  items: readonly Pick<
+    InventoryItem,
+    'sku' | 'warehouseCode' | 'quantityOnHand' | 'availableQuantity'
+  >[] = [],
+  defaultWarehouseCode = 'MAIN',
+): string {
+  const lines = ['sku,warehouse_code,quantity'];
+  if (items.length === 0) {
+    lines.push(`SLN-EXAMPLE-0001,${escapeCsvCell(defaultWarehouseCode)},25`);
+    return `${lines.join('\n')}\n`;
+  }
+  for (const item of items) {
+    if (!item.sku) continue;
+    const warehouseCode = item.warehouseCode || defaultWarehouseCode;
+    const quantity = item.quantityOnHand ?? item.availableQuantity;
+    lines.push(`${escapeCsvCell(item.sku)},${escapeCsvCell(warehouseCode)},${quantity}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Parses and validates a supplier stock CSV (`sku,warehouse_code,quantity` or
+ * 2-column `sku,quantity`). Used by the dev mock adapter and client preflight tests.
  */
 export function parseInventoryCsv(
   csvText: string,
@@ -130,8 +203,10 @@ export function parseInventoryCsv(
   }
 
   const firstCells = nonEmptyLines[0]!.line.split(',').map(stripCellQuotes);
+  const threeColumn = firstCells.length >= 3 && firstCells[1]?.toLowerCase() === 'warehouse_code';
   const hasHeader =
     firstCells[0]?.toLowerCase() === 'sku' ||
+    threeColumn ||
     firstCells[1]?.toLowerCase().includes('quantity') ||
     firstCells[1]?.toLowerCase().includes('stock');
 
@@ -145,24 +220,31 @@ export function parseInventoryCsv(
 
   const validRows: CsvImportRowPreview[] = [];
   const errors: CsvImportRowError[] = [];
-  const seenSkus = new Set<string>();
+  const seenKeys = new Set<string>();
 
   for (const { line, rowNumber } of dataLines) {
     const cells = line.split(',').map(stripCellQuotes);
     const sku = cells[0] ?? '';
-    const qtyText = cells[1] ?? '';
+    const warehouseCode = threeColumn ? (cells[1] ?? '').toUpperCase() : undefined;
+    const qtyText = threeColumn ? (cells[2] ?? '') : (cells[1] ?? '');
 
     if (!sku) {
       errors.push({ rowNumber, sku: '—', message: 'SKU is required.' });
       continue;
     }
 
+    if (threeColumn && !warehouseCode) {
+      errors.push({ rowNumber, sku, message: 'Warehouse code is required.' });
+      continue;
+    }
+
     const normalizedSku = sku.toUpperCase();
-    if (seenSkus.has(normalizedSku)) {
+    const dedupeKey = warehouseCode ? `${normalizedSku}::${warehouseCode}` : normalizedSku;
+    if (seenKeys.has(dedupeKey)) {
       errors.push({ rowNumber, sku, message: 'Duplicate SKU in this CSV file.' });
       continue;
     }
-    seenSkus.add(normalizedSku);
+    seenKeys.add(dedupeKey);
 
     if (knownProductBySku && !knownProductBySku.has(normalizedSku)) {
       errors.push({ rowNumber, sku, message: 'No product matches this SKU.' });
@@ -191,6 +273,7 @@ export function parseInventoryCsv(
     validRows.push({
       rowNumber,
       sku,
+      ...(warehouseCode ? { warehouseCode } : {}),
       productName: knownProductBySku?.get(normalizedSku),
       availableQuantity: parsedQty,
     });
