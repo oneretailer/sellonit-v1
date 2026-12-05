@@ -3,9 +3,11 @@ import { MAX_ADJUSTMENT_QUANTITY } from './constants';
 import {
   QUANTITY_MAX_ERROR,
   QUANTITY_NUMERIC_ERROR,
+  buildInventoryCsvTemplate,
   formatProposedChange,
   parseInventoryCsv,
   validateStockAdjustment,
+  validateWarehouseForm,
 } from './validation';
 
 describe('validateStockAdjustment', () => {
@@ -184,5 +186,59 @@ describe('parseInventoryCsv', () => {
         message: 'Quantity must be a whole number (0 or greater).',
       },
     ]);
+  });
+
+  it('parses PR #21 three-column sku,warehouse_code,quantity CSV and builds matching templates', () => {
+    const csv = 'sku,warehouse_code,quantity\nSF-LS-014,MAIN,25\nSF-LS-014,ABJ-01,10\n';
+    expect(parseInventoryCsv(csv, known)).toEqual({
+      validRows: [
+        {
+          rowNumber: 2,
+          sku: 'SF-LS-014',
+          warehouseCode: 'MAIN',
+          productName: 'Linen shirt',
+          availableQuantity: 25,
+        },
+        {
+          rowNumber: 3,
+          sku: 'SF-LS-014',
+          warehouseCode: 'ABJ-01',
+          productName: 'Linen shirt',
+          availableQuantity: 10,
+        },
+      ],
+      errors: [],
+    });
+
+    expect(
+      buildInventoryCsvTemplate([
+        { sku: 'SLN-8801', warehouseCode: 'MAIN', availableQuantity: 21, quantityOnHand: 25 },
+      ]),
+    ).toBe('sku,warehouse_code,quantity\nSLN-8801,MAIN,25\n');
+  });
+});
+
+describe('validateWarehouseForm', () => {
+  it('validates warehouse name, code format, and MAIN code protection on default warehouse', () => {
+    expect(validateWarehouseForm({ name: '', code: 'bad code!', address: '', state: '' })).toEqual({
+      name: 'Enter a warehouse name.',
+      code: 'Use 1–32 letters, numbers, underscores, or hyphens.',
+    });
+
+    expect(
+      validateWarehouseForm(
+        { name: 'Primary', code: 'LAGOS-1', address: '', state: '' },
+        { isDefault: true },
+      ),
+    ).toEqual({
+      code: 'The default warehouse code must remain MAIN.',
+    });
+
+    expect(
+      validateWarehouseForm(
+        { name: 'Lagos Mainland', code: 'MAIN', address: 'Marina', state: 'Lagos' },
+        { isDefault: true },
+      ),
+    ).toEqual({});
   });
 });

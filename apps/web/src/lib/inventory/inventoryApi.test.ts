@@ -3,9 +3,14 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENDPOINT_NOT_IMPLEMENTED_CODE } from '@/lib/api-client';
-import { setActiveBusinessId } from '@/lib/business/activeBusiness';
+import { ACTIVE_BUSINESS_HEADER, setActiveBusinessId } from '@/lib/business/activeBusiness';
 import { productKeys } from '@/lib/products/queries';
-import { inventoryApi, normalizeInventoryItem, normalizeInventorySummary } from './inventoryApi';
+import {
+  computeSummaryFromItems,
+  inventoryApi,
+  normalizeInventoryItem,
+  normalizeInventorySummary,
+} from './inventoryApi';
 import { invalidateInventoryAndProducts, inventoryKeys } from './queries';
 
 beforeEach(() => {
@@ -17,8 +22,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('inventoryApi contract & cache invalidation', () => {
-  it('never coerces null or missing reservedQuantity to 0, while preserving explicit 0', () => {
+describe('inventoryApi contract & cache invalidation (PR #20 & PR #21)', () => {
+  it('normalizes WorkspaceInventoryStock and preserves null vs numeric reserved quantities', () => {
     const missingReserved = normalizeInventoryItem({
       productId: 'p-1',
       name: 'Linen shirt',
@@ -38,83 +43,272 @@ describe('inventoryApi contract & cache invalidation', () => {
     expect(nullReserved.reservedQuantity).toBeNull();
     expect(nullReserved.stockStatus).toBe('out-of-stock');
 
-    const zeroReserved = normalizeInventoryItem({
-      productId: 'p-3',
-      name: 'Canvas tote bag',
-      sku: 'SF-TB-032',
-      availableQuantity: 64,
-      reservedQuantity: 0,
+    const workspaceStock = normalizeInventoryItem({
+      id: 'stock-1',
+      status: 'ACTIVE',
+      quantityOnHand: 25,
+      quantityReserved: 4,
+      availableQuantity: 21,
+      warehouse: {
+        id: 'wh-main-1',
+        name: 'MAIN',
+        code: 'MAIN',
+        isDefault: true,
+        status: 'ACTIVE',
+      },
+      variant: {
+        id: 'var-1',
+        sku: 'SLN-8801',
+        supplierSku: 'SF-LS-014',
+        product: {
+          id: 'prod-1',
+          name: 'Linen shirt',
+        },
+      },
     });
-    expect(zeroReserved.reservedQuantity).toBe(0);
-    expect(zeroReserved.stockStatus).toBe('in-stock');
+    expect(workspaceStock).toMatchObject({
+      productId: 'prod-1',
+      stockId: 'stock-1',
+      variantId: 'var-1',
+      warehouseId: 'wh-main-1',
+      warehouseCode: 'MAIN',
+      warehouseName: 'MAIN',
+      warehouseStatus: 'ACTIVE',
+      inventoryStatus: 'ACTIVE',
+      name: 'Linen shirt',
+      sku: 'SLN-8801',
+      supplierSku: 'SF-LS-014',
+      quantityOnHand: 25,
+      availableQuantity: 21,
+      reservedQuantity: 4,
+      stockStatus: 'in-stock',
+    });
   });
 
-  it('normalizes summary payloads and derives inStock when omitted', () => {
+  it('normalizes summary payloads and derives summary counts from live stock rows', () => {
     expect(normalizeInventorySummary({ total: 124, low: 3, out: 1 })).toEqual({
       total: 124,
       low: 3,
       out: 1,
       inStock: 120,
     });
+
+    const items = [
+      normalizeInventoryItem({ productId: '1', name: 'A', sku: 'S1', availableQuantity: 0 }),
+      normalizeInventoryItem({ productId: '2', name: 'B', sku: 'S2', availableQuantity: 3 }),
+      normalizeInventoryItem({ productId: '3', name: 'C', sku: 'S3', availableQuantity: 40 }),
+    ];
+    expect(computeSummaryFromItems(items)).toEqual({
+      total: 3,
+      low: 1,
+      out: 1,
+      inStock: 1,
+    });
   });
 
-  it('sends filter & businessId query params on list and delta + Idempotency-Key on adjustStock', async () => {
+  it('lists and filters live WorkspaceInventoryStock rows, adjusts stock via POST /supplier/inventory/adjustments, and fetches ledger', async () => {
     const calls: { url: string; method: string; headers: Headers; body: unknown }[] = [];
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-      calls.push({ url: String(url), method: init?.method ?? 'GET', headers, body });
-      if ((init?.method ?? 'GET') === 'POST') {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, headers, body });
+
+      if (method === 'POST' && String(url) === '/api/v1/supplier/inventory/adjustments') {
         return Promise.resolve(
           new Response(
             JSON.stringify({
               data: {
-                productId: 'inv-ls-014',
-                name: 'Linen shirt',
-                sku: 'SF-LS-014',
-                imageUrl: null,
+                id: 'stock-1',
+                status: 'ACTIVE',
+                quantityOnHand: 15,
+                quantityReserved: 0,
                 availableQuantity: 15,
-                reservedQuantity: null,
-                stockStatus: 'in-stock',
               },
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           ),
         );
       }
+
+      if (String(url).endsWith('/ledger')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: {
+                id: 'stock-1',
+                status: 'ACTIVE',
+                quantityOnHand: 15,
+                quantityReserved: 0,
+                availableQuantity: 15,
+                variant: {
+                  id: 'var-1',
+                  sku: 'SLN-8801',
+                  supplierSku: 'SF-LS-014',
+                  product: { id: 'prod-1', name: 'Linen shirt' },
+                },
+                warehouse: {
+                  id: 'wh-main-1',
+                  name: 'MAIN',
+                  code: 'MAIN',
+                  isDefault: true,
+                  status: 'ACTIVE',
+                },
+                entries: [],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+      }
+
       return Promise.resolve(
         new Response(
           JSON.stringify({
-            data: [],
-            meta: { page: 1, pageSize: 10, total: 0, totalPages: 1 },
+            data: [
+              {
+                id: 'stock-1',
+                status: 'ACTIVE',
+                quantityOnHand: 3,
+                quantityReserved: 0,
+                availableQuantity: 3,
+                warehouse: {
+                  id: 'wh-main-1',
+                  name: 'MAIN',
+                  code: 'MAIN',
+                  isDefault: true,
+                  status: 'ACTIVE',
+                },
+                variant: {
+                  id: 'var-1',
+                  sku: 'SLN-8801',
+                  supplierSku: 'SF-LS-014',
+                  product: { id: 'prod-1', name: 'Linen shirt' },
+                },
+              },
+              {
+                id: 'stock-2',
+                status: 'ACTIVE',
+                quantityOnHand: 40,
+                quantityReserved: 2,
+                availableQuantity: 38,
+                warehouse: {
+                  id: 'wh-main-1',
+                  name: 'MAIN',
+                  code: 'MAIN',
+                  isDefault: true,
+                  status: 'ACTIVE',
+                },
+                variant: {
+                  id: 'var-2',
+                  sku: 'SLN-8802',
+                  supplierSku: 'SF-TB-032',
+                  product: { id: 'prod-2', name: 'Canvas tote bag' },
+                },
+              },
+            ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
       );
     });
 
-    await inventoryApi.list({ page: 1, pageSize: 10, q: 'linen', status: 'low' });
-    expect(calls[0]?.url).toContain('/api/v1/supplier/inventory?');
-    expect(calls[0]?.url).toContain('status=low');
-    expect(calls[0]?.url).toContain('q=linen');
-    expect(calls[0]?.url).toContain('businessId=biz-supplier-1');
-    expect(calls[0]?.headers.get('X-Business-Id')).toBe('biz-supplier-1');
+    const listed = await inventoryApi.list({
+      page: 1,
+      pageSize: 10,
+      q: 'SF-LS',
+      status: 'low',
+      warehouseId: 'wh-main-1',
+    });
+    expect(calls[0]?.url).toBe('/api/v1/supplier/inventory?warehouseId=wh-main-1');
+    expect(calls[0]?.headers.get(ACTIVE_BUSINESS_HEADER)).toBe('biz-supplier-1');
+    expect(listed.meta.total).toBe(1);
+    expect(listed.data[0]).toMatchObject({
+      productId: 'prod-1',
+      variantId: 'var-1',
+      sku: 'SLN-8801',
+      supplierSku: 'SF-LS-014',
+      availableQuantity: 3,
+      reservedQuantity: 0,
+    });
+
+    const summary = await inventoryApi.summary('wh-main-1');
+    expect(summary).toEqual({ total: 2, low: 1, out: 0, inStock: 1 });
 
     const updated = await inventoryApi.adjustStock(
-      'inv-ls-014',
-      { direction: 'increase', quantity: 12 },
+      'prod-1',
+      {
+        direction: 'increase',
+        quantity: 12,
+        variantId: 'var-1',
+        warehouseId: 'wh-main-1',
+        reason: 'Factory restock',
+      },
       { idempotencyKey: 'idem-123' },
     );
-    expect(calls[1]?.url).toBe('/api/v1/supplier/inventory/inv-ls-014/adjustments');
-    expect(calls[1]?.method).toBe('POST');
-    expect(calls[1]?.headers.get('Idempotency-Key')).toBe('idem-123');
-    expect(calls[1]?.body).toEqual({
+    expect(calls[2]?.url).toBe('/api/v1/supplier/inventory/adjustments');
+    expect(calls[2]?.method).toBe('POST');
+    expect(calls[2]?.headers.get('Idempotency-Key')).toBe('idem-123');
+    expect(calls[2]?.body).toEqual({
       businessId: 'biz-supplier-1',
-      direction: 'increase',
-      quantity: 12,
+      warehouseId: 'wh-main-1',
+      variantId: 'var-1',
+      delta: 12,
+      reason: 'Factory restock',
     });
     expect(updated.availableQuantity).toBe(15);
-    expect(updated.reservedQuantity).toBeNull();
+    expect(updated.reservedQuantity).toBe(0);
+
+    const ledger = await inventoryApi.getLedger('var-1');
+    expect(calls[3]?.url).toBe('/api/v1/supplier/inventory/var-1/ledger');
+    expect(ledger.variant.id).toBe('var-1');
+  });
+
+  it('polls GET /supplier/inventory/imports/:jobId until terminal status', async () => {
+    const statuses = [
+      {
+        jobId: 'job-1',
+        status: 'PROCESSING',
+        fileName: 'stock.csv',
+        totalRows: 2,
+        processedRows: 1,
+        successfulRows: 1,
+        errorRows: 0,
+        failureMessage: null,
+        errors: [],
+      },
+      {
+        jobId: 'job-1',
+        status: 'COMPLETED_WITH_ERRORS',
+        fileName: 'stock.csv',
+        totalRows: 2,
+        processedRows: 2,
+        successfulRows: 1,
+        errorRows: 1,
+        failureMessage: null,
+        errors: [{ rowNumber: 3, sku: 'SLN-BAD', message: 'SKU was not found in this business.' }],
+      },
+    ];
+    let index = 0;
+    vi.stubGlobal('fetch', () => {
+      const payload = statuses[Math.min(index, statuses.length - 1)]!;
+      index += 1;
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: payload }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+
+    const seen: string[] = [];
+    const finalStatus = await inventoryApi.pollCsvImportJob('job-1', {
+      intervalMs: 5,
+      onUpdate: (update) => seen.push(update.status),
+    });
+    expect(seen).toEqual(['PROCESSING', 'COMPLETED_WITH_ERRORS']);
+    expect(finalStatus.successfulRows).toBe(1);
+    expect(finalStatus.errors).toHaveLength(1);
   });
 
   it('surfaces ENDPOINT_NOT_IMPLEMENTED when /supplier/inventory is unmounted on Express', async () => {
@@ -132,13 +326,14 @@ describe('inventoryApi contract & cache invalidation', () => {
     });
   });
 
-  it('invalidates inventory list + summary AND products list + summary after adjustment', async () => {
+  it('invalidates inventory, warehouses, AND products caches after mutations', async () => {
     const queryClient = new QueryClient();
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
     await invalidateInventoryAndProducts(queryClient, 'biz-supplier-1');
 
     expect(spy).toHaveBeenCalledWith({ queryKey: inventoryKeys.all('biz-supplier-1') });
     expect(spy).toHaveBeenCalledWith({ queryKey: inventoryKeys.summary('biz-supplier-1') });
+    expect(spy).toHaveBeenCalledWith({ queryKey: inventoryKeys.warehouses('biz-supplier-1') });
     expect(spy).toHaveBeenCalledWith({ queryKey: productKeys.all('biz-supplier-1') });
     expect(spy).toHaveBeenCalledWith({ queryKey: productKeys.summary('biz-supplier-1') });
   });

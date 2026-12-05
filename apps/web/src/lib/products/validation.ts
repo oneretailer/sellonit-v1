@@ -19,6 +19,8 @@ export type ProductFormValues = {
   sku: string;
   /** Decimal naira text, exactly as typed (grouping tolerated). */
   wholesalePrice: string;
+  /** Optional decimal naira text for maximum retail markup (`pricingRule.maxMarkupKobo`). */
+  maxMarkup?: string;
   /** Integer text. */
   stockQuantity: string;
 };
@@ -30,17 +32,20 @@ export type ProductFieldErrors = Partial<Record<keyof ProductFormValues | 'image
 export type ValidateProductOptions = {
   requirePhotos?: boolean;
   requireStock?: boolean;
-  /** True on PR #18 `/supplier/products`, where `defaultVariant.{sku,basePriceKobo}` is required on `POST`. */
+  /** True on `/supplier/products`, where `defaultVariant.basePriceKobo > 0` is required on `POST`. */
   requireVariantOnDraft?: boolean;
+  /** False on live `WorkspaceProduct` where `sku` (`SLN-...`) is system-generated and `supplierSku` is optional. */
+  requireSku?: boolean;
 };
 
 export function validationOptionsForCapabilities(
-  capabilities: Pick<ProductCapabilities, 'images' | 'stock'>,
+  capabilities: Pick<ProductCapabilities, 'images' | 'stock' | 'generatedSku'>,
 ): ValidateProductOptions {
   return {
     requirePhotos: capabilities.images,
     requireStock: capabilities.stock,
     requireVariantOnDraft: !capabilities.stock,
+    requireSku: !capabilities.generatedSku,
   };
 }
 
@@ -52,6 +57,7 @@ export const EMPTY_PRODUCT_VALUES: ProductFormValues = {
   category: '',
   sku: '',
   wholesalePrice: '',
+  maxMarkup: '',
   stockQuantity: '',
 };
 
@@ -62,6 +68,7 @@ export const PRODUCT_ERROR_MESSAGES = {
   sku: 'Enter a SKU.',
   wholesalePrice: 'Enter a wholesale price.',
   wholesalePriceInvalid: 'Enter a valid price, e.g. 2500 or 2500.50.',
+  maxMarkupInvalid: 'Enter a valid non-negative amount, e.g. 1500 or 0.',
   stockQuantity: 'Enter the stock quantity.',
   stockQuantityInvalid: 'Enter a whole number, e.g. 25.',
 } as const;
@@ -73,6 +80,7 @@ export const PRODUCT_FIELD_ORDER: (keyof ProductFormValues | 'images')[] = [
   'category',
   'sku',
   'wholesalePrice',
+  'maxMarkup',
   'stockQuantity',
 ];
 
@@ -85,6 +93,7 @@ function hasAnyDraftInput(values: ProductFormValues, uploadedImageCount: number)
       values.category.trim() ||
       values.sku.trim() ||
       values.wholesalePrice.trim() ||
+      (values.maxMarkup?.trim() ?? '') ||
       values.stockQuantity.trim(),
     )
   );
@@ -101,6 +110,7 @@ export function validateProduct(
   const requirePhotos = options.requirePhotos ?? true;
   const requireStock = options.requireStock ?? true;
   const requireVariant = publish || (options.requireVariantOnDraft ?? false);
+  const requireSku = options.requireSku ?? requireVariant;
 
   if (publish && requirePhotos && uploadedImageCount === 0) {
     errors.images = PRODUCT_ERROR_MESSAGES.images;
@@ -124,7 +134,7 @@ export function validateProduct(
     errors.category = 'Use at most 120 characters.';
   }
 
-  if (requireVariant && !values.sku.trim()) errors.sku = PRODUCT_ERROR_MESSAGES.sku;
+  if (requireSku && !values.sku.trim()) errors.sku = PRODUCT_ERROR_MESSAGES.sku;
   else if (values.sku.trim().length > 100) errors.sku = 'Use at most 100 characters.';
 
   const priceText = values.wholesalePrice.trim();
@@ -138,6 +148,18 @@ export function validateProduct(
       }
     } catch {
       errors.wholesalePrice = PRODUCT_ERROR_MESSAGES.wholesalePriceInvalid;
+    }
+  }
+
+  const maxMarkupText = values.maxMarkup?.trim() ?? '';
+  if (maxMarkupText) {
+    try {
+      const kobo = nairaToKobo(maxMarkupText);
+      if (kobo < 0 || !Number.isSafeInteger(kobo)) {
+        errors.maxMarkup = PRODUCT_ERROR_MESSAGES.maxMarkupInvalid;
+      }
+    } catch {
+      errors.maxMarkup = PRODUCT_ERROR_MESSAGES.maxMarkupInvalid;
     }
   }
 
@@ -172,6 +194,16 @@ export function productInputFromValues(
       wholesalePrice = 0;
     }
   }
+  let maxMarkupKobo: number | null = null;
+  const maxMarkupText = values.maxMarkup?.trim() ?? '';
+  if (maxMarkupText) {
+    try {
+      const parsed = nairaToKobo(maxMarkupText);
+      maxMarkupKobo = parsed >= 0 && Number.isSafeInteger(parsed) ? parsed : null;
+    } catch {
+      maxMarkupKobo = null;
+    }
+  }
   const stockText = values.stockQuantity.trim();
   const stockQuantity = /^\d+$/.test(stockText) ? Number.parseInt(stockText, 10) : 0;
   return {
@@ -180,6 +212,7 @@ export function productInputFromValues(
     category: values.category.trim(),
     sku: values.sku.trim(),
     wholesalePrice,
+    maxMarkupKobo,
     stockQuantity: Number.isSafeInteger(stockQuantity) ? stockQuantity : 0,
     imageIds,
   };
@@ -194,10 +227,15 @@ export function serverFieldErrors(fields: Record<string, string> | null): Produc
     description: 'description',
     category: 'category',
     sku: 'sku',
+    supplierSku: 'sku',
     'defaultVariant.sku': 'sku',
+    'defaultVariant.supplierSku': 'sku',
     wholesalePrice: 'wholesalePrice',
     basePriceKobo: 'wholesalePrice',
     'defaultVariant.basePriceKobo': 'wholesalePrice',
+    maxMarkup: 'maxMarkup',
+    maxMarkupKobo: 'maxMarkup',
+    'pricingRule.maxMarkupKobo': 'maxMarkup',
     stockQuantity: 'stockQuantity',
     imageIds: 'images',
     images: 'images',
@@ -209,7 +247,7 @@ export function serverFieldErrors(fields: Record<string, string> | null): Produc
   return errors;
 }
 
-/** Map an `ApiError` from PR #18 (`DUPLICATE_SKU`, message-based `VALIDATION_ERROR`, or `fields`) onto form fields. */
+/** Map an `ApiError` from `/supplier/products` (`DUPLICATE_SUPPLIER_SKU`, `VALIDATION_ERROR`, or `fields`) onto form fields. */
 export function serverErrorToFieldErrors(error: ApiError): ProductFieldErrors {
   const fields = serverFieldErrors(error.fields);
   if (Object.keys(fields).length > 0) return fields;
@@ -218,11 +256,17 @@ export function serverErrorToFieldErrors(error: ApiError): ProductFieldErrors {
     return { sku: 'A product with this SKU already exists. Use a unique SKU.' };
   }
   if (error.code === 'VALIDATION_ERROR') {
-    if (/defaultVariant\.sku/i.test(error.message)) {
+    if (/defaultVariant\.sku is required/i.test(error.message)) {
       return { sku: PRODUCT_ERROR_MESSAGES.sku };
+    }
+    if (/defaultVariant\.(sku|supplierSku)/i.test(error.message)) {
+      return { sku: error.message };
     }
     if (/basePriceKobo/i.test(error.message)) {
       return { wholesalePrice: PRODUCT_ERROR_MESSAGES.wholesalePrice };
+    }
+    if (/maxMarkupKobo/i.test(error.message)) {
+      return { maxMarkup: PRODUCT_ERROR_MESSAGES.maxMarkupInvalid };
     }
     if (/\bname is required\b/i.test(error.message)) {
       return { name: PRODUCT_ERROR_MESSAGES.name };

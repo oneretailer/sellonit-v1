@@ -25,6 +25,7 @@ import { Spinner } from '@/components/reuseable/Spinner';
 import { cn } from '@/lib/cn';
 import { formatNaira, koboToNaira, nairaToKobo } from '@/lib/money';
 import { ApiError, isEndpointNotImplemented } from '@/lib/api-client';
+import { useBusiness } from '@/lib/business/BusinessProvider';
 import {
   useCreateProduct,
   useInvalidateProducts,
@@ -50,13 +51,23 @@ import { presentError } from '@/lib/workspace/errors';
 import { ProductImageUploader, type UploaderImage } from './ProductImageUploader';
 import { ProductStatusPill, StockText } from './ProductStatusPill';
 
-/** Price control: raw decimal text while focused, formatted ₦ on blur. */
-function PriceInput({
+/** Money control: raw decimal text while focused, formatted ₦ on blur. */
+function MoneyInput({
+  id,
+  label,
+  required = false,
+  helper,
+  placeholder = '0.00',
   value,
   onChange,
   error,
   disabled,
 }: {
+  id: string;
+  label: string;
+  required?: boolean;
+  helper: string;
+  placeholder?: string;
   value: string;
   onChange: (text: string) => void;
   error?: string | null;
@@ -73,16 +84,16 @@ function PriceInput({
   }
   return (
     <Input
-      id="product-wholesalePrice"
-      label="Wholesale price"
-      required
+      id={id}
+      label={label}
+      required={required}
       prefix="₦"
       inputMode="decimal"
-      placeholder="0.00"
+      placeholder={placeholder}
       value={display}
       error={error}
       disabled={disabled}
-      helper="The price you charge retailers for each unit."
+      helper={helper}
       onChange={(event) => onChange(event.target.value)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -127,12 +138,16 @@ function ProductPreview({
   categories,
   status,
   stockTracked = true,
+  generatedSku = false,
+  platformSku,
 }: {
   values: ProductFormValues;
   images: UploaderImage[];
   categories: ProductCategory[];
   status: ProductStatus;
   stockTracked?: boolean;
+  generatedSku?: boolean;
+  platformSku?: string;
 }) {
   const main = images.find((image) => image.status === 'uploaded');
   let price = '₦ –';
@@ -150,7 +165,7 @@ function ProductPreview({
   const selectedCategoryName =
     categories.find((cat) => cat.id === values.category)?.name || values.category.trim();
   const categoryPart = selectedCategoryName || 'Category';
-  const skuPart = values.sku.trim() || 'SKU';
+  const skuPart = values.sku.trim() || (generatedSku ? platformSku || 'Auto-generated SKU' : 'SKU');
 
   return (
     <section className="rounded-ws-card border border-line bg-surface p-5 shadow-ws-card">
@@ -204,13 +219,16 @@ function ProductPreview({
   );
 }
 
-function valuesFromProduct(product: Product): ProductFormValues {
+function valuesFromProduct(product: Product, generatedSku: boolean): ProductFormValues {
+  const maxMarkupKobo = product.pricingRule?.maxMarkupKobo;
   return {
     name: product.name,
     description: product.description,
     category: product.category,
-    sku: product.sku,
+    sku: generatedSku ? (product.supplierSku ?? '') : product.sku,
     wholesalePrice: product.wholesalePrice > 0 ? koboToNaira(product.wholesalePrice) : '',
+    maxMarkup:
+      maxMarkupKobo !== null && maxMarkupKobo !== undefined ? koboToNaira(maxMarkupKobo) : '',
     stockQuantity: product.stockQuantity !== null ? String(product.stockQuantity) : '',
   };
 }
@@ -323,9 +341,12 @@ function ProductForm({
   notify: ReturnType<typeof useToast>;
 }) {
   const isEdit = product !== undefined;
+  const { can } = useBusiness();
+  const capabilities = productsApi.getCapabilities();
+  const canSetPricing = capabilities.pricingRule && can('pricing:set');
   const initialValues = useMemo(
-    () => (product ? valuesFromProduct(product) : EMPTY_PRODUCT_VALUES),
-    [product],
+    () => (product ? valuesFromProduct(product, capabilities.generatedSku) : EMPTY_PRODUCT_VALUES),
+    [capabilities.generatedSku, product],
   );
   const initialImages = useMemo(() => (product ? imagesFromProduct(product) : []), [product]);
   const initialImageIds = useMemo(
@@ -348,12 +369,12 @@ function ProductForm({
   const [submitting, setSubmitting] = useState<ProductFormIntent | null>(null);
   const attemptedIntent = useRef<ProductFormIntent | null>(null);
   const savedIdRef = useRef<string | null>(product?.id ?? null);
+  const lastSavedMarkupRef = useRef<number | null>(product?.pricingRule?.maxMarkupKobo ?? null);
   const imagesRef = useRef(images);
   useEffect(() => {
     imagesRef.current = images;
   }, [images]);
 
-  const capabilities = productsApi.getCapabilities();
   const validationOptions = useMemo(
     () => validationOptionsForCapabilities(capabilities),
     [capabilities],
@@ -454,12 +475,20 @@ function ProductForm({
 
   async function saveProduct(): Promise<Product> {
     const input = buildInput();
+    let saved: Product;
     if (savedIdRef.current) {
-      const saved = await update.mutateAsync({ id: savedIdRef.current, input });
-      return saved;
+      saved = await update.mutateAsync({ id: savedIdRef.current, input });
+    } else {
+      saved = await create.mutateAsync(input);
+      savedIdRef.current = saved.id;
     }
-    const saved = await create.mutateAsync(input);
-    savedIdRef.current = saved.id;
+    if (canSetPricing) {
+      const desiredMarkup = input.maxMarkupKobo ?? null;
+      if (desiredMarkup !== lastSavedMarkupRef.current) {
+        saved = await productsApi.updatePricingRule(saved.id, desiredMarkup);
+        lastSavedMarkupRef.current = desiredMarkup;
+      }
+    }
     return saved;
   }
 
@@ -572,6 +601,7 @@ function ProductForm({
       return;
     }
     savedIdRef.current = null;
+    lastSavedMarkupRef.current = null;
     attemptedIntent.current = null;
     reset(EMPTY_PRODUCT_VALUES);
     setImages([]);
@@ -721,13 +751,19 @@ function ProductForm({
               </div>
               <Input
                 id="product-sku"
-                label="SKU"
-                required
+                label={capabilities.generatedSku ? 'Supplier SKU' : 'SKU'}
+                required={!capabilities.generatedSku}
                 placeholder="e.g. SF-CT-001"
                 maxLength={100}
                 error={fieldError('sku')}
                 disabled={formDisabled}
-                helper="Your own code for this product."
+                helper={
+                  capabilities.generatedSku
+                    ? isEdit && product?.sku
+                      ? `Optional. Platform SKU: ${product.sku}`
+                      : 'Optional. Your own product code; Sellonit generates the platform SKU automatically.'
+                    : 'Your own code for this product.'
+                }
                 {...register('sku')}
               />
             </div>
@@ -735,12 +771,28 @@ function ProductForm({
 
           <div className="grid gap-6 md:grid-cols-2">
             <Card title="Pricing">
-              <PriceInput
+              <MoneyInput
+                id="product-wholesalePrice"
+                label="Wholesale price"
+                required
+                helper="The price you charge retailers for each unit."
                 value={values.wholesalePrice}
                 onChange={(text) => setValue('wholesalePrice', text, { shouldDirty: true })}
                 error={fieldError('wholesalePrice')}
                 disabled={formDisabled}
               />
+              {canSetPricing ? (
+                <MoneyInput
+                  id="product-maxMarkup"
+                  label="Maximum retail markup"
+                  placeholder="No cap"
+                  helper="Optional cap on how much retailers can add above wholesale price. Leave blank for no cap."
+                  value={values.maxMarkup ?? ''}
+                  onChange={(text) => setValue('maxMarkup', text, { shouldDirty: true })}
+                  error={fieldError('maxMarkup')}
+                  disabled={formDisabled}
+                />
+              ) : null}
             </Card>
             <Card title="Inventory">
               <Input
@@ -814,6 +866,8 @@ function ProductForm({
             categories={categories.data ?? []}
             status={product?.status ?? 'draft'}
             stockTracked={capabilities.stock}
+            generatedSku={capabilities.generatedSku}
+            platformSku={product?.sku}
           />
 
           <section className="rounded-ws-card border border-line bg-surface p-5 shadow-ws-card">

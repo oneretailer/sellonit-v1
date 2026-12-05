@@ -97,20 +97,13 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
   const can = useCallback(
     (permission: BusinessPermission) => {
       // TODO(BE-005): replace with server-resolved permission grants once exposed.
-      // Mirrors PR #18 `seed-roles-permissions.ts` (`OWNER` is granted
-      // `product:read`, `product:write`, `pricing:set`) while `/supplier/profile`
-      // uses `requireOwnedBusiness` (`OWNER | MANAGER`) and `STAFF` remains read-only
-      // on non-catalogue views.
+      // Mirrors `seed-roles-permissions.ts` (`OWNER` is granted `product:read`,
+      // `product:write`, `pricing:set`, which also gate `/supplier/warehouses*`
+      // and `/supplier/inventory*`) while `/supplier/profile` uses
+      // `requireOwnedBusiness` (`OWNER | MANAGER`).
       const role = activeBusiness?.role;
       if (role === 'OWNER') return true;
-      if (role === 'MANAGER') {
-        return (
-          permission === 'supplier_profile:write' ||
-          permission === 'inventory:read' ||
-          permission === 'inventory:write'
-        );
-      }
-      if (role === 'STAFF') return permission === 'inventory:read';
+      if (role === 'MANAGER') return permission === 'supplier_profile:write';
       return false;
     },
     [activeBusiness?.role],
