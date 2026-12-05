@@ -11,15 +11,23 @@ import {
   resetProductsMocks,
 } from '@/components/products/testSupport';
 import { ApiError, ENDPOINT_NOT_IMPLEMENTED_CODE, NetworkError } from '@/lib/api-client';
-import { SAMPLE_INVENTORY_ITEMS } from '@/lib/inventory/devMockInventory';
-import { inventoryApi } from '@/lib/inventory/inventoryApi';
+import { SAMPLE_INVENTORY_ITEMS, SAMPLE_WAREHOUSES } from '@/lib/inventory/devMockInventory';
+import {
+  LIVE_INVENTORY_CAPABILITIES,
+  MOCK_INVENTORY_CAPABILITIES,
+  inventoryApi,
+} from '@/lib/inventory/inventoryApi';
 import type {
   CsvImportValidationResult,
+  InventoryImportJobStatus,
   InventoryItem,
   InventorySummary,
   Paginated,
+  PollCsvImportOptions,
+  UploadCsvImportOptions,
   ValidateCsvOptions,
 } from '@/lib/inventory/types';
+import { warehousesApi } from '@/lib/inventory/warehousesApi';
 import { InventoryPage } from './InventoryPage';
 
 vi.mock('next/navigation', async () =>
@@ -58,7 +66,9 @@ beforeEach(() => {
   resetProductsMocks();
   navMocks.pathname = '/dashboard/inventory';
   polyfillProductsEnv();
+  vi.spyOn(inventoryApi, 'getCapabilities').mockReturnValue(MOCK_INVENTORY_CAPABILITIES);
   vi.spyOn(inventoryApi, 'summary').mockResolvedValue(sampleSummary);
+  vi.spyOn(warehousesApi, 'list').mockResolvedValue([...SAMPLE_WAREHOUSES]);
 });
 
 afterEach(() => {
@@ -449,5 +459,273 @@ describe('InventoryPage, AdjustStockDialog & ImportCsvDialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(importTrigger);
+  });
+});
+
+describe('InventoryPage (live PR #20 & PR #21 contracts)', () => {
+  const liveRow: InventoryItem = {
+    productId: 'prod-1',
+    stockId: 'stock-1',
+    variantId: 'var-1',
+    warehouseId: 'wh-main-1',
+    warehouseCode: 'MAIN',
+    warehouseName: 'MAIN',
+    warehouseStatus: 'ACTIVE',
+    inventoryStatus: 'ACTIVE',
+    name: 'Linen shirt',
+    sku: 'SLN-8801',
+    supplierSku: 'SF-LS-014',
+    imageUrl: null,
+    quantityOnHand: 8,
+    availableQuantity: 6,
+    reservedQuantity: 2,
+    stockStatus: 'low-stock',
+  };
+
+  beforeEach(() => {
+    vi.spyOn(inventoryApi, 'getCapabilities').mockReturnValue(LIVE_INVENTORY_CAPABILITIES);
+  });
+
+  it('filters by warehouseId in the URL, opens Stock ledger, and submits variantId + warehouseId + reason on AdjustStockDialog', async () => {
+    const user = userEvent.setup();
+    const listSpy = vi.spyOn(inventoryApi, 'list').mockResolvedValue(page([liveRow], 1));
+    vi.spyOn(warehousesApi, 'list').mockResolvedValue([
+      ...SAMPLE_WAREHOUSES,
+      {
+        id: 'wh-abj-2',
+        businessId: 'biz-1',
+        name: 'Abuja Hub',
+        code: 'ABJ-01',
+        address: null,
+        state: 'FCT',
+        isDefault: false,
+        status: 'ACTIVE',
+        statusReason: null,
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+    const ledgerSpy = vi.spyOn(inventoryApi, 'getLedger').mockResolvedValue({
+      id: 'stock-1',
+      status: 'ACTIVE',
+      quantityOnHand: 8,
+      quantityReserved: 2,
+      availableQuantity: 6,
+      variant: {
+        id: 'var-1',
+        sku: 'SLN-8801',
+        supplierSku: 'SF-LS-014',
+        product: { id: 'prod-1', name: 'Linen shirt' },
+      },
+      warehouse: {
+        id: 'wh-main-1',
+        name: 'MAIN',
+        code: 'MAIN',
+        isDefault: true,
+        status: 'ACTIVE',
+      },
+      entries: [
+        {
+          id: 'led-1',
+          stockId: 'stock-1',
+          actorUserId: 'user-1',
+          delta: 8,
+          reason: 'Initial count',
+          createdAt: '2026-11-16T09:00:00.000Z',
+        },
+      ],
+    });
+    const adjustSpy = vi.spyOn(inventoryApi, 'adjustStock').mockResolvedValue({
+      ...liveRow,
+      quantityOnHand: 16,
+      availableQuantity: 14,
+      stockStatus: 'in-stock',
+    });
+
+    const view = renderProducts(<InventoryPage />);
+    await waitFor(() => expect(screen.getAllByText('SLN-8801').length).toBeGreaterThan(0));
+
+    const warehouseSelect = await screen.findByLabelText('Filter by warehouse');
+    await user.selectOptions(warehouseSelect, 'wh-abj-2');
+    await waitFor(() =>
+      expect(navMocks.replace).toHaveBeenCalledWith('/dashboard/inventory?warehouseId=wh-abj-2', {
+        scroll: false,
+      }),
+    );
+    navMocks.search = 'warehouseId=wh-abj-2';
+    view.unmount();
+    renderProducts(<InventoryPage />);
+    await waitFor(() =>
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ warehouseId: 'wh-abj-2' }),
+        expect.any(AbortSignal),
+      ),
+    );
+
+    const ledgerBtns = await screen.findAllByRole('button', {
+      name: 'View ledger for Linen shirt',
+    });
+    await user.click(ledgerBtns[0]!);
+    const ledgerDialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(ledgerSpy).toHaveBeenCalledWith('var-1', expect.any(AbortSignal)));
+    expect(within(ledgerDialog).getByText('Initial count')).toBeTruthy();
+    expect(within(ledgerDialog).getByText('+8')).toBeTruthy();
+    await user.click(within(ledgerDialog).getByRole('button', { name: 'Close' }));
+
+    const adjustBtns = screen.getAllByRole('button', { name: 'Adjust stock for Linen shirt' });
+    await user.click(adjustBtns[0]!);
+    const adjustDialog = screen.getByRole('dialog');
+    await user.type(within(adjustDialog).getByLabelText(/Quantity/), '8');
+    await user.type(within(adjustDialog).getByLabelText(/Reason/), 'Restocked from factory');
+    await user.click(within(adjustDialog).getByRole('button', { name: 'Increase stock' }));
+
+    await waitFor(() => expect(adjustSpy).toHaveBeenCalledTimes(1));
+    expect(adjustSpy.mock.calls[0]?.[1]).toEqual({
+      direction: 'increase',
+      quantity: 8,
+      variantId: 'var-1',
+      warehouseId: 'wh-main-1',
+      reason: 'Restocked from factory',
+    });
+  });
+
+  it('manages warehouses, locks MAIN code on the default warehouse, and surfaces 409 LIMIT_REACHED feedback', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(inventoryApi, 'list').mockResolvedValue(page([liveRow], 1));
+    vi.spyOn(warehousesApi, 'list').mockResolvedValue([
+      ...SAMPLE_WAREHOUSES,
+      {
+        id: 'wh-abj-2',
+        businessId: 'biz-1',
+        name: 'Abuja Hub',
+        code: 'ABJ-01',
+        address: 'Wuse 2',
+        state: 'FCT',
+        isDefault: false,
+        status: 'SUSPENDED',
+        statusReason: 'PLAN_LIMIT',
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+    vi.spyOn(warehousesApi, 'create').mockRejectedValueOnce(
+      new ApiError(409, 'LIMIT_REACHED', 'Warehouse limit reached for plan'),
+    );
+    const activateSpy = vi.spyOn(warehousesApi, 'activate').mockResolvedValueOnce({
+      id: 'wh-abj-2',
+      businessId: 'biz-1',
+      name: 'Abuja Hub',
+      code: 'ABJ-01',
+      address: 'Wuse 2',
+      state: 'FCT',
+      isDefault: false,
+      status: 'ACTIVE',
+      statusReason: null,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    });
+
+    renderProducts(<InventoryPage />);
+    const openBtn = await screen.findByRole('button', { name: /^Warehouses$/i });
+    await user.click(openBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Suspended · Plan limit')).toBeTruthy();
+
+    // Default warehouse cannot be suspended and keeps MAIN code disabled on edit
+    expect(within(dialog).queryByRole('button', { name: 'Suspend warehouse MAIN' })).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Edit warehouse MAIN' }));
+    expect(
+      within(dialog)
+        .getByLabelText(/Warehouse code/)
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+
+    // Activating non-default warehouse works
+    await user.click(within(dialog).getByRole('button', { name: 'Activate warehouse Abuja Hub' }));
+    await waitFor(() => expect(activateSpy).toHaveBeenCalledWith('wh-abj-2', undefined));
+
+    // Creating a warehouse when plan limit is reached displays friendly LIMIT_REACHED alert
+    await user.click(within(dialog).getByRole('button', { name: /Add warehouse/i }));
+    await user.type(within(dialog).getByLabelText(/Warehouse name/), 'Kano Hub');
+    await user.type(within(dialog).getByLabelText(/Warehouse code/), 'kano-01');
+    await user.click(within(dialog).getByRole('button', { name: 'Create warehouse' }));
+
+    await waitFor(() =>
+      expect(within(dialog).getByText(/Your plan limit has been reached\./i)).toBeTruthy(),
+    );
+  });
+
+  it('runs the live PR #21 async CSV import job through uploading -> processing -> COMPLETED_WITH_ERRORS', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(inventoryApi, 'list').mockResolvedValue(page([liveRow], 1));
+
+    let resolvePoll!: (status: InventoryImportJobStatus) => void;
+    const uploadSpy = vi
+      .spyOn(inventoryApi, 'uploadCsvImport')
+      .mockImplementation((_file: File, opts?: UploadCsvImportOptions) => {
+        opts?.onProgress?.(60);
+        return Promise.resolve({
+          jobId: 'job-live-1',
+          status: 'QUEUED',
+          totalRows: 2,
+          processedRows: 0,
+          successfulRows: 0,
+          errorRows: 0,
+        });
+      });
+    vi.spyOn(inventoryApi, 'pollCsvImportJob').mockImplementation(
+      (_jobId: string, opts?: PollCsvImportOptions) =>
+        new Promise((resolve) => {
+          opts?.onUpdate?.({
+            jobId: 'job-live-1',
+            status: 'PROCESSING',
+            fileName: 'stock.csv',
+            totalRows: 2,
+            processedRows: 1,
+            successfulRows: 1,
+            errorRows: 0,
+            failureMessage: null,
+            errors: [],
+          });
+          resolvePoll = resolve;
+        }),
+    );
+
+    renderProducts(<InventoryPage />);
+    await user.click(await screen.findByRole('button', { name: /Import CSV/i }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('sku,warehouse_code,quantity')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: /Download CSV template/i })).toBeTruthy();
+
+    const csvFile = new File(
+      ['sku,warehouse_code,quantity\nSLN-8801,MAIN,10\nSLN-BAD,MAIN,5\n'],
+      'stock.csv',
+      { type: 'text/csv' },
+    );
+    await user.upload(within(dialog).getByLabelText('Choose CSV file'), csvFile);
+    await user.click(within(dialog).getByRole('button', { name: 'Start import' }));
+
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(within(dialog).getByText('Processing rows… 1 of 2')).toBeTruthy());
+
+    resolvePoll({
+      jobId: 'job-live-1',
+      status: 'COMPLETED_WITH_ERRORS',
+      fileName: 'stock.csv',
+      totalRows: 2,
+      processedRows: 2,
+      successfulRows: 1,
+      errorRows: 1,
+      failureMessage: null,
+      errors: [{ rowNumber: 3, sku: 'SLN-BAD', message: 'SKU was not found in this business.' }],
+    });
+
+    await waitFor(() =>
+      expect(within(dialog).getByText(/Imported 1 row · 1 skipped/)).toBeTruthy(),
+    );
+    expect(within(dialog).getByText(/SKU was not found in this business\./)).toBeTruthy();
   });
 });

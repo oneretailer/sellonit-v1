@@ -84,7 +84,15 @@ export type StockAdjustmentInput = {
 
 /** State machine stages for the "Import stock from CSV" modal. */
 export type CsvImportStage =
-  'idle' | 'selected' | 'uploading' | 'validating' | 'errors' | 'ready' | 'complete' | 'failed';
+  | 'idle'
+  | 'selected'
+  | 'uploading'
+  | 'validating'
+  | 'processing'
+  | 'errors'
+  | 'ready'
+  | 'complete'
+  | 'failed';
 
 export type CsvImportRowPreview = {
   rowNumber: number;

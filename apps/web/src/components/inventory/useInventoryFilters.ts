@@ -1,12 +1,12 @@
 'use client';
 
 /**
- * Inventory list filter state synced to the URL (`tab`, `q`, `page`).
- * Changing `tab` or `q` resets `page` to 1. Search text is debounced ~300ms
+ * Inventory list filter state synced to the URL (`tab`, `q`, `warehouseId`, `page`).
+ * Changing `tab`, `q`, or `warehouseId` resets `page` to 1. Search text is debounced ~300ms
  * before pushing to the URL so typing stays snappy.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PRODUCTS_PAGE_SIZE, SEARCH_DEBOUNCE_MS } from '@/lib/inventory/constants';
 import type {
   InventoryListParams,
@@ -17,10 +17,11 @@ import type {
 export type InventoryFilters = {
   tab: InventoryTab;
   q: string;
+  warehouseId: string;
   page: number;
 };
 
-function parseTab(search: URLSearchParams): InventoryTab {
+function parseTab(search: Pick<URLSearchParams, 'get'>): InventoryTab {
   const raw = search.get('tab') ?? search.get('status');
   if (raw === 'low-stock' || raw === 'low') return 'low-stock';
   if (raw === 'out-of-stock' || raw === 'out') return 'out-of-stock';
@@ -41,39 +42,35 @@ export function tabToStatusParam(tab: InventoryTab): InventoryStatusParam {
   }
 }
 
-function parseFilters(search: URLSearchParams): InventoryFilters {
-  const page = Number.parseInt(search.get('page') ?? '1', 10);
-  return {
-    tab: parseTab(search),
-    q: search.get('q') ?? '',
-    page: Number.isFinite(page) && page > 0 ? page : 1,
-  };
-}
-
-function toSearchParams(filters: InventoryFilters): URLSearchParams {
-  const search = new URLSearchParams();
-  if (filters.tab !== 'all') search.set('tab', filters.tab);
-  if (filters.q.trim()) search.set('q', filters.q.trim());
-  if (filters.page > 1) search.set('page', String(filters.page));
-  return search;
+function parsePage(raw: string | null): number {
+  const n = raw ? Number.parseInt(raw, 10) : 1;
+  return Number.isFinite(n) && n >= 1 ? n : 1;
 }
 
 export function useInventoryFilters() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const urlKey = searchParams.toString();
-  const filters = useMemo(() => parseFilters(new URLSearchParams(urlKey)), [urlKey]);
+
+  const urlTab = parseTab(searchParams);
+  const urlQ = searchParams.get('q') ?? '';
+  const urlWarehouseId = searchParams.get('warehouseId') ?? '';
+  const urlPage = parsePage(searchParams.get('page'));
+
+  const filters = useMemo<InventoryFilters>(
+    () => ({ tab: urlTab, q: urlQ, warehouseId: urlWarehouseId, page: urlPage }),
+    [urlTab, urlQ, urlWarehouseId, urlPage],
+  );
 
   const [searchText, setSearchText] = useState(filters.q);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastPushedQ = useRef(filters.q);
+  const lastPushedQ = useRef<string | null>(null);
 
   useEffect(() => {
-    if (filters.q !== lastPushedQ.current) {
-      lastPushedQ.current = filters.q;
-      setSearchText(filters.q);
+    if (lastPushedQ.current !== null && lastPushedQ.current === filters.q) {
+      return;
     }
+    setSearchText(filters.q);
   }, [filters.q]);
 
   useEffect(
@@ -85,18 +82,28 @@ export function useInventoryFilters() {
 
   const push = useCallback(
     (next: InventoryFilters) => {
-      const query = toSearchParams(next).toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const params = new URLSearchParams();
+      if (next.tab !== 'all') params.set('tab', next.tab);
+      if (next.q.trim()) params.set('q', next.q.trim());
+      if (next.warehouseId.trim()) params.set('warehouseId', next.warehouseId.trim());
+      if (next.page > 1) params.set('page', String(next.page));
+      const serialized = params.toString();
+      router.replace(serialized ? `${pathname}?${serialized}` : pathname, { scroll: false });
     },
     [pathname, router],
   );
 
   const setFilters = useCallback(
-    (changes: Partial<Omit<InventoryFilters, 'page'>> & { page?: number }) => {
-      const next: InventoryFilters = { ...filters, ...changes };
-      const pagingOnly =
-        changes.page !== undefined && changes.tab === undefined && changes.q === undefined;
-      if (!pagingOnly) next.page = 1;
+    (changes: Partial<InventoryFilters>) => {
+      const resetPage =
+        (changes.tab !== undefined && changes.tab !== filters.tab) ||
+        (changes.q !== undefined && changes.q !== filters.q) ||
+        (changes.warehouseId !== undefined && changes.warehouseId !== filters.warehouseId);
+      const next: InventoryFilters = {
+        ...filters,
+        ...changes,
+        page: changes.page ?? (resetPage ? 1 : filters.page),
+      };
       if (changes.q !== undefined) {
         lastPushedQ.current = changes.q.trim();
         setSearchText(changes.q);
@@ -122,7 +129,7 @@ export function useInventoryFilters() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     lastPushedQ.current = '';
     setSearchText('');
-    push({ tab: 'all', q: '', page: 1 });
+    push({ tab: 'all', q: '', warehouseId: '', page: 1 });
   }, [push]);
 
   const statusParam = tabToStatusParam(filters.tab);
@@ -131,12 +138,14 @@ export function useInventoryFilters() {
       page: filters.page,
       pageSize: PRODUCTS_PAGE_SIZE,
       ...(filters.q.trim() ? { q: filters.q.trim() } : {}),
+      ...(filters.warehouseId.trim() ? { warehouseId: filters.warehouseId.trim() } : {}),
       ...(statusParam !== 'all' ? { status: statusParam } : {}),
     }),
-    [filters.page, filters.q, statusParam],
+    [filters.page, filters.q, filters.warehouseId, statusParam],
   );
 
-  const hasActiveFilters = filters.tab !== 'all' || filters.q.trim() !== '';
+  const hasActiveFilters =
+    filters.tab !== 'all' || filters.q.trim() !== '' || filters.warehouseId.trim() !== '';
 
   return {
     filters,
