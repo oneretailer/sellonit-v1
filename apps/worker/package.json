@@ -16,9 +16,12 @@
     "@sellonit/config": "*",
     "@sellonit/queue": "*",
     "bullmq": "^5.81.5",
-    "ioredis": "^5.11.1"
+    "csv-parse": "^7.0.3",
+    "ioredis": "^5.11.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.15"
   }
 }

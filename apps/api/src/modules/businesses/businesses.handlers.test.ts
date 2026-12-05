@@ -54,7 +54,7 @@ describe('createBusinessHandler', () => {
     expect(businessCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          warehouses: { create: { name: 'MAIN', isDefault: true } },
+          warehouses: { create: { name: 'MAIN', code: 'MAIN', isDefault: true } },
         }),
       }),
     );

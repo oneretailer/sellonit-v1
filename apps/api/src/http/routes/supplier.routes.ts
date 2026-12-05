@@ -14,8 +14,10 @@ import {
   updateProductHandler,
 } from '../../modules/supplier-products/product.handlers.js';
 import {
+  activateWarehouseHandler,
   createWarehouseHandler,
   listWarehousesHandler,
+  suspendWarehouseHandler,
   updateWarehouseHandler,
 } from '../../modules/supplier-warehouses/warehouses.handlers.js';
 import {
@@ -23,6 +25,11 @@ import {
   getInventoryLedgerHandler,
   listInventoryHandler,
 } from '../../modules/inventory/inventory.handlers.js';
+import {
+  getInventoryImportStatusHandler,
+  receiveInventoryCsv,
+  uploadInventoryCsvHandler,
+} from '../../modules/inventory/csv-import.handlers.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -47,8 +54,29 @@ router.patch(
   requirePermission('product:write'),
   updateWarehouseHandler,
 );
+router.post(
+  '/warehouses/:warehouseId/suspend',
+  requirePermission('product:write'),
+  suspendWarehouseHandler,
+);
+router.post(
+  '/warehouses/:warehouseId/activate',
+  requirePermission('product:write'),
+  activateWarehouseHandler,
+);
 router.get('/inventory', requirePermission('product:read'), listInventoryHandler);
 router.post('/inventory/adjustments', requirePermission('product:write'), adjustInventoryHandler);
+router.post(
+  '/inventory/import',
+  requirePermission('product:write'),
+  receiveInventoryCsv,
+  uploadInventoryCsvHandler,
+);
+router.get(
+  '/inventory/imports/:jobId',
+  requirePermission('product:write'),
+  getInventoryImportStatusHandler,
+);
 router.get(
   '/inventory/:variantId/ledger',
   requirePermission('product:read'),

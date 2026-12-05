@@ -2,6 +2,10 @@ import type { Request, Response } from 'express';
 import { prisma } from '../../infrastructure/db.js';
 import { AuthError } from '../auth/auth.js';
 import { supplierApprovalService } from '../suppliers/supplier-approval.service.js';
+import {
+  enforceWarehouseLimit,
+  lockWarehouseBusiness,
+} from '../supplier-warehouses/warehouse-policy.js';
 
 const reviewStatuses = ['DRAFT', 'PENDING_REVIEW', 'APPROVED', 'REJECTED', 'SUSPENDED'] as const;
 const planKeys = ['ENTERPRISE', 'ENTERPRISE_PLUS'] as const;
@@ -230,11 +234,13 @@ export async function changeAdminSubscriptionHandler(req: Request, res: Response
     }
 
     const updated = await prisma.$transaction(async (transaction) => {
+      await lockWarehouseBusiness(transaction, businessId);
       const result = await transaction.businessSubscription.update({
         where: { businessId },
         data: { planId: target.id, status: 'ACTIVE', startsAt: new Date(), endsAt: null },
         include: { plan: true },
       });
+      await enforceWarehouseLimit(transaction, businessId, result.plan.maxWarehouses);
       await transaction.auditLog.create({
         data: {
           businessId,

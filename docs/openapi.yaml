@@ -1971,7 +1971,7 @@ paths:
     post:
       tags: [Admin Supplier Review]
       summary: Change a business subscription plan
-      description: Requires admin:write. The requested plan transition must be seeded as allowed.
+      description: Requires admin:write. The requested plan transition must be seeded as allowed. A downgrade suspends excess active warehouses with statusReason PLAN_LIMIT; increasing capacity restores eligible PLAN_LIMIT warehouses.
       requestBody:
         required: true
         content:
@@ -2049,7 +2049,7 @@ paths:
     get:
       tags: [Inventory]
       summary: List supplier warehouses
-      description: Requires product:read and membership in the supplier business. Each business has one warehouse; new businesses receive MAIN automatically.
+      description: Requires product:read and membership in the supplier business. Warehouses are never deleted; each business receives the default MAIN warehouse at creation, including existing businesses when this migration is applied. Active warehouses are capped by the active plan's maxWarehouses value (both plans start at 1).
       x-contract-status: IMPLEMENTED
       parameters:
         - {$ref: '#/components/parameters/BusinessIdHeader'}
@@ -2070,8 +2070,8 @@ paths:
         '400': {$ref: '#/components/responses/ValidationError'}
     post:
       tags: [Inventory]
-      summary: Create the supplier's warehouse
-      description: Requires product:write and supplier business ownership. A business may have only one warehouse. If a legacy business has none, the created warehouse becomes its default.
+      summary: Create a supplier warehouse
+      description: Requires product:write and supplier business ownership. Active warehouse count cannot exceed the active plan's maxWarehouses value. If a legacy business has no warehouse, it receives the default MAIN warehouse.
       x-contract-status: IMPLEMENTED
       parameters:
         - {$ref: '#/components/parameters/BusinessIdHeader'}
@@ -2105,7 +2105,7 @@ paths:
     patch:
       tags: [Inventory]
       summary: Update the supplier warehouse
-      description: Requires product:write and supplier business ownership. The sole warehouse must remain the default.
+      description: Requires product:write and supplier business ownership. Updates the warehouse name, unique business-scoped code, address, or state.
       x-contract-status: IMPLEMENTED
       requestBody:
         required: true
@@ -2127,11 +2127,65 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/ValidationError'}
 
+  /supplier/warehouses/{warehouseId}/suspend:
+    parameters:
+      - name: warehouseId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    post:
+      tags: [Inventory]
+      summary: Suspend a warehouse
+      description: Suspended warehouses retain stock but provide zero available quantity and reject manual adjustments. The default MAIN warehouse cannot be suspended.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Warehouse suspended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/WorkspaceWarehouse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /supplier/warehouses/{warehouseId}/activate:
+    parameters:
+      - name: warehouseId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    post:
+      tags: [Inventory]
+      summary: Activate a suspended warehouse
+      description: Reactivation is rejected if it would exceed the active plan's maxWarehouses limit.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Warehouse active
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/WorkspaceWarehouse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /supplier/inventory:
     get:
       tags: [Inventory]
       summary: List supplier stock
-      description: Requires product:read and membership in the supplier business. Available quantity is on-hand minus reserved quantity.
+      description: Requires product:read and membership in the supplier business. Active inventory in active warehouses reports on-hand minus reserved; suspended inventory or warehouses report zero available quantity.
       x-contract-status: IMPLEMENTED
       parameters:
         - {$ref: '#/components/parameters/BusinessIdHeader'}
@@ -2158,7 +2212,7 @@ paths:
     post:
       tags: [Inventory]
       summary: Adjust supplier stock
-      description: Requires product:write and supplier business ownership. Stock and its append-only ledger row are written atomically; adjustments cannot reduce on-hand stock below reserved quantity.
+      description: Requires product:write and supplier business ownership. Stock and its append-only ledger row are written atomically; adjustments cannot reduce on-hand stock below reserved quantity and are rejected for suspended suppliers, inventory, or warehouses.
       x-contract-status: IMPLEMENTED
       parameters:
         - {$ref: '#/components/parameters/BusinessIdHeader'}
@@ -2182,6 +2236,75 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/ValidationError'}
+
+  /supplier/inventory/import:
+    post:
+      tags: [Inventory]
+      summary: Queue a supplier stock CSV import
+      description: Requires product:write and supplier business ownership. Accepts a UTF-8 CSV with sku,warehouse_code,quantity columns, up to 5 MB and 5,000 data rows. Quantities are absolute on-hand totals. The file is stored and queued; stock is processed asynchronously by the worker.
+      x-contract-status: IMPLEMENTED
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '202':
+          description: Import accepted for background processing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/InventoryImportAccepted'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413':
+          description: CSV file exceeds the 5 MB limit
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '415':
+          description: File is not a supported CSV
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+
+  /supplier/inventory/imports/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    get:
+      tags: [Inventory]
+      summary: Get supplier stock CSV import status
+      description: Requires product:write and supplier business ownership. Returns row errors after the job reaches a terminal status.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Current import state and final row errors
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/InventoryImportJobStatus'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
 
   /supplier/inventory/{variantId}/ledger:
     parameters:
@@ -3154,14 +3277,25 @@ components:
         version: {type: integer, minimum: 0}
         updatedAt: {type: string, format: date-time}
 
+    WarehouseStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED]
+    InventoryStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED]
     WorkspaceWarehouse:
       type: object
-      required: [id, businessId, name, isDefault, createdAt, updatedAt]
+      required: [id, businessId, name, code, isDefault, status, createdAt, updatedAt]
       properties:
         id: {type: string, format: uuid}
         businessId: {type: string, format: uuid}
         name: {type: string, minLength: 1, maxLength: 100}
+        code: {type: string, minLength: 1, maxLength: 32}
+        address: {type: [string, 'null'], maxLength: 500}
+        state: {type: [string, 'null'], maxLength: 100}
         isDefault: {type: boolean}
+        status: {$ref: '#/components/schemas/WarehouseStatus'}
+        statusReason: {type: [string, 'null'], enum: [MANUAL, PLAN_LIMIT, null]}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
 
@@ -3171,6 +3305,9 @@ components:
       properties:
         businessId: {type: string, format: uuid}
         name: {type: string, minLength: 1, maxLength: 100}
+        code: {type: string, minLength: 1, maxLength: 32, description: Optional only when creating the legacy business's first MAIN warehouse.}
+        address: {type: [string, 'null'], maxLength: 500}
+        state: {type: [string, 'null'], maxLength: 100}
 
     UpdateWorkspaceWarehouseRequest:
       type: object
@@ -3178,7 +3315,9 @@ components:
       properties:
         businessId: {type: string, format: uuid}
         name: {type: string, minLength: 1, maxLength: 100}
-        isDefault: {type: boolean, const: true}
+        code: {type: string, minLength: 1, maxLength: 32}
+        address: {type: [string, 'null'], maxLength: 500}
+        state: {type: [string, 'null'], maxLength: 100}
 
     WorkspaceInventoryAdjustmentRequest:
       type: object
@@ -3192,9 +3331,10 @@ components:
 
     WorkspaceInventoryStockCounts:
       type: object
-      required: [id, quantityOnHand, quantityReserved, availableQuantity]
+      required: [id, status, quantityOnHand, quantityReserved, availableQuantity]
       properties:
         id: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/InventoryStatus'}
         quantityOnHand: {type: integer, minimum: 0}
         quantityReserved: {type: integer, minimum: 0}
         availableQuantity: {type: integer, minimum: 0}
@@ -3221,11 +3361,13 @@ components:
           properties:
             warehouse:
               type: object
-              required: [id, name, isDefault]
+              required: [id, name, code, isDefault, status]
               properties:
                 id: {type: string, format: uuid}
                 name: {type: string}
+                code: {type: string}
                 isDefault: {type: boolean}
+                status: {$ref: '#/components/schemas/WarehouseStatus'}
             variant: {$ref: '#/components/schemas/WorkspaceInventoryVariant'}
 
     WorkspaceInventoryLedgerEntry:
@@ -3241,23 +3383,74 @@ components:
 
     WorkspaceInventoryLedger:
       type: object
-      required: [id, quantityOnHand, quantityReserved, availableQuantity, variant, warehouse, entries]
+      required: [id, status, quantityOnHand, quantityReserved, availableQuantity, variant, warehouse, entries]
       properties:
         id: {type: [string, 'null'], format: uuid}
+        status: {$ref: '#/components/schemas/InventoryStatus'}
         quantityOnHand: {type: integer, minimum: 0}
         quantityReserved: {type: integer, minimum: 0}
         availableQuantity: {type: integer, minimum: 0}
         variant: {$ref: '#/components/schemas/WorkspaceInventoryVariant'}
         warehouse:
           type: object
-          required: [id, name, isDefault]
+          required: [id, name, code, isDefault, status]
           properties:
             id: {type: string, format: uuid}
             name: {type: string}
+            code: {type: string}
             isDefault: {type: boolean}
+            status: {$ref: '#/components/schemas/WarehouseStatus'}
         entries:
           type: array
           items: {$ref: '#/components/schemas/WorkspaceInventoryLedgerEntry'}
+
+    InventoryImportStatus:
+      type: string
+      enum: [QUEUED, PROCESSING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED]
+
+    InventoryImportAccepted:
+      type: object
+      required: [jobId, status, totalRows, processedRows, successfulRows, errorRows]
+      properties:
+        jobId: {type: string, format: uuid}
+        status: {type: string, const: QUEUED}
+        totalRows: {type: integer, minimum: 1, maximum: 5000}
+        processedRows: {type: integer, const: 0}
+        successfulRows: {type: integer, const: 0}
+        errorRows: {type: integer, const: 0}
+
+    InventoryImportRowError:
+      type: object
+      required: [rowNumber, sku, message]
+      properties:
+        rowNumber: {type: integer, minimum: 2}
+        sku: {type: [string, 'null']}
+        message: {type: string}
+
+    InventoryImportJobStatus:
+      type: object
+      required:
+        - jobId
+        - status
+        - fileName
+        - totalRows
+        - processedRows
+        - successfulRows
+        - errorRows
+        - failureMessage
+        - errors
+      properties:
+        jobId: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/InventoryImportStatus'}
+        fileName: {type: string}
+        totalRows: {type: integer, minimum: 1, maximum: 5000}
+        processedRows: {type: integer, minimum: 0}
+        successfulRows: {type: integer, minimum: 0}
+        errorRows: {type: integer, minimum: 0}
+        failureMessage: {type: [string, 'null']}
+        errors:
+          type: array
+          items: {$ref: '#/components/schemas/InventoryImportRowError'}
 
     Fulfillment:
       type: object

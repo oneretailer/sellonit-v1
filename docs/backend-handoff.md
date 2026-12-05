@@ -9,24 +9,24 @@
 
 ## Priority Summary
 
-| ID       | Priority | Area                   | Summary                                                                                                     |
-| -------- | -------- | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `BE-001` | **P0**   | Auth / Session         | Implement `POST /api/v1/auth/logout` to revoke session and clear `HttpOnly` cookie                          |
-| `BE-002` | **P0**   | Supplier Products      | Implement Supplier Products CRUD, publish/unpublish, categories, image uploads, and summary                 |
-| `BE-003` | **P1**   | Supplier Dashboard     | Implement `GET /api/v1/supplier/:businessId/dashboard` metrics + setup step completion                      |
-| `BE-004` | **P1**   | Tenancy & Businesses   | Expose `activeSubscription`/`plan`, enforce `OWNER \| MANAGER` & `SUSPENDED` checks, unify tenancy          |
-| `BE-005` | **P1**   | RBAC / Session Context | Implement `GET /api/v1/session/context` (admin routes currently fall back to probing `/admin/suppliers`)    |
-| `BE-006` | **DONE** | Admin Moderation       | Implemented in PR #17 (`8e46870`) & synced in `apps/web` (`/admin/suppliers*` + `SupplierStatusTransition`) |
-| `BE-007` | **P1**   | API & OpenAPI Hygiene  | Add JSON 404 catch-all, standardize `requestId` + field validation details, fix `openapi.yaml` drift        |
-| `BE-008` | **P2**   | Auth Verification      | Implement `POST /api/v1/auth/resend-verification` and `POST /api/v1/auth/refresh`                           |
-| `BE-009` | **P2**   | Team Onboarding        | Implement business member invitations & "Join an existing business" acceptance                              |
-| `BE-010` | **P2**   | Notifications          | Implement `GET /api/v1/notifications` and `POST /api/v1/notifications/:id/read`                             |
-| `BE-011` | **P2**   | Seed Fixtures          | Expand `apps/api/scripts/seed.ts` with dev accounts covering supplier/multi-business/role states            |
-| `BE-012` | **P3**   | Retailer & Commerce    | Implement Retailer onboarding and Supplier Pricing / Website / Orders / Wallet modules                      |
-| `BE-013` | **P3**   | OAuth & Phone Auth     | Implement Google/Apple OAuth and phone-identifier login / password reset (or remove from v1 spec)           |
-| `BE-014` | **P0**   | Supplier Inventory     | Implement `GET /supplier/inventory`, `GET /supplier/inventory/summary`, and atomic delta adjustments        |
-| `BE-015` | **P1**   | Warehouses & Stock     | Implement Warehouse CRUD, auto-created default warehouse (+ backfill), and per-variant/warehouse levels     |
-| `BE-016` | **P2**   | Inventory CSV Import   | Implement `POST /api/v1/supplier/inventory/import` for bulk CSV stock updates                               |
+| ID       | Priority    | Area                   | Summary                                                                                                           |
+| -------- | ----------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `BE-001` | **P0**      | Auth / Session         | Implement `POST /api/v1/auth/logout` to revoke session and clear `HttpOnly` cookie                                |
+| `BE-002` | **P0**      | Supplier Products      | Implement Supplier Products CRUD, publish/unpublish, categories, image uploads, and summary                       |
+| `BE-003` | **P1**      | Supplier Dashboard     | Implement `GET /api/v1/supplier/:businessId/dashboard` metrics + setup step completion                            |
+| `BE-004` | **P1**      | Tenancy & Businesses   | Expose `activeSubscription`/`plan`, enforce `OWNER \| MANAGER` & `SUSPENDED` checks, unify tenancy                |
+| `BE-005` | **P1**      | RBAC / Session Context | Implement `GET /api/v1/session/context` (admin routes currently fall back to probing `/admin/suppliers`)          |
+| `BE-006` | **DONE**    | Admin Moderation       | Implemented in PR #17 (`8e46870`) & synced in `apps/web` (`/admin/suppliers*` + `SupplierStatusTransition`)       |
+| `BE-007` | **P1**      | API & OpenAPI Hygiene  | Add JSON 404 catch-all, standardize `requestId` + field validation details, fix `openapi.yaml` drift              |
+| `BE-008` | **P2**      | Auth Verification      | Implement `POST /api/v1/auth/resend-verification` and `POST /api/v1/auth/refresh`                                 |
+| `BE-009` | **P2**      | Team Onboarding        | Implement business member invitations & "Join an existing business" acceptance                                    |
+| `BE-010` | **P2**      | Notifications          | Implement `GET /api/v1/notifications` and `POST /api/v1/notifications/:id/read`                                   |
+| `BE-011` | **P2**      | Seed Fixtures          | Expand `apps/api/scripts/seed.ts` with dev accounts covering supplier/multi-business/role states                  |
+| `BE-012` | **P3**      | Retailer & Commerce    | Implement Retailer onboarding and Supplier Pricing / Website / Orders / Wallet modules                            |
+| `BE-013` | **P3**      | OAuth & Phone Auth     | Implement Google/Apple OAuth and phone-identifier login / password reset (or remove from v1 spec)                 |
+| `BE-014` | **PARTIAL** | Supplier Inventory     | Stock list, atomic adjustments, and ledger are implemented; add summary/pagination and align the frontend adapter |
+| `BE-015` | **DONE**    | Warehouses & Stock     | Default MAIN, plan-based active capacity, warehouse/inventory suspension, and stock lifecycle are implemented     |
+| `BE-016` | **DONE**    | Inventory CSV Import   | API and worker queue absolute on-hand CSV updates, checkpoint batches, and report row-level errors                |
 
 ---
 
@@ -292,72 +292,28 @@
 
 ---
 
-### `BE-014` — Implement Supplier Inventory List, Summary & Atomic Delta Adjustments
+### `BE-014` — Supplier Inventory List, Summary & Atomic Delta Adjustments
 
-- **Priority:** **P0 (Critical — Week 2 Day 1)**
-- **Why Frontend Needs It:** `/dashboard/inventory` (`apps/web/src/components/inventory/InventoryPage.tsx`, `AdjustStockDialog.tsx`, `apps/web/src/lib/inventory/inventoryApi.ts`) is built and wired to `/api/v1/supplier/inventory*`, showing an honest `"Inventory management is coming soon"` state until the backend mounts these endpoints. Note also that `docs/openapi.yaml` currently only defines a legacy product-nested `/supplier-products/{supplierProductId}/inventory` (`lines 830-866`) with `{ delta, reason }` (`lines 3031-3041`) and has no paginated supplier inventory list or summary endpoint.
-- **Proposed Contract (reconciling `inventoryApi.ts` and `docs/openapi.yaml`):**
-  - **Tenancy & Auth:** `requireAuth` + `requireBusinessMembership` (`business.type === 'SUPPLIER'`). Resolve business from `X-Business-Id` header and/or `businessId` query/body parameter (must reject cross-business reads/writes with `403`/`404`). Require `OWNER | MANAGER` (`inventory:write`) for `POST .../adjustments`; allow `STAFF` (`inventory:read`) for `GET`.
-  - **Endpoints:**
-    1. `GET /api/v1/supplier/inventory`
-       - Query: `page` (int, default `1`), `pageSize` (int, default `10`, max `100`), `q` (optional search matching product `name` or `sku`), `status` (`all | low | out | in`; `out` = `availableQuantity === 0`, `low` = `1..10`, `in` = `> 10`).
-       - Response `200`:
-         ```json
-         {
-           "data": [
-             {
-               "productId": "uuid",
-               "name": "Linen shirt",
-               "sku": "SF-LS-014",
-               "imageUrl": null,
-               "availableQuantity": 3,
-               "reservedQuantity": 0,
-               "stockStatus": "low-stock"
-             }
-           ],
-           "meta": { "page": 1, "pageSize": 10, "total": 124, "totalPages": 13 }
-         }
-         ```
-         _(Note: `reservedQuantity` is system-managed and nullable; if reservations are not yet computed for a row, return `null` rather than a misleading `0`.)_
-    2. `GET /api/v1/supplier/inventory/summary`
-       - Response `200`: `{ "data": { "total": 124, "low": 3, "out": 1, "inStock": 120 } }`
-    3. `POST /api/v1/supplier/inventory/:productId/adjustments`
-       - Headers: `Idempotency-Key` (UUID; deduplicate retries inside the DB transaction).
-       - Body: `{ "direction": "increase" | "decrease", "quantity": 12, "reason"?: "MANUAL_ADJUSTMENT" }` (equivalent to signed `delta = direction === 'increase' ? quantity : -quantity`).
-       - Concurrency & Validation:
-         - Run inside a serializable/row-locked PostgreSQL transaction (`SELECT ... FOR UPDATE`).
-         - Never allow manual edits to `reservedQuantity` (reserved stock is strictly order/payment-managed).
-         - `400 VALIDATION_ERROR` with `fields: { quantity: "..." }` for invalid quantities.
-         - `404 NOT_FOUND` if `:productId` does not belong to the active supplier business.
-         - `409 INVENTORY_CONFLICT` if optimistic version or idempotency key payload conflicts.
-         - `422 INSUFFICIENT_INVENTORY` (with `fields: { quantity: "You can't remove more than the available stock (n)." }`) if `availableQuantity - quantity < 0`.
-       - Response `200`: `{ "data": InventoryItem }`.
+- **Status:** **PARTIAL**
+- **Implemented:** `GET /supplier/inventory`, `POST /supplier/inventory/adjustments`, and `GET /supplier/inventory/:variantId/ledger`. Stock changes and ledger entries are transactional; writes are atomic and cannot go below reserved quantity.
+- **Remaining:** The frontend inventory adapter expects paginated product-oriented rows, a summary endpoint, and a different per-product adjustment request. Align those contracts before treating the inventory screen as live. CSV import is tracked separately in `BE-016`.
 
 ---
 
-### `BE-015` — Warehouses CRUD, Auto-Created Default Warehouse & Variant-Warehouse Inventory Levels
+### `BE-015` — Warehouses, Capacity & Suspension
 
-- **Priority:** **P1 (High — Week 2 Day 1 Data Model Foundation)**
-- **Why Frontend Needs It:** Establishes the physical multi-warehouse schema underlying `BE-014` so inventory levels are stored per `(productVariantId, warehouseId)` rather than as a flat integer on `SupplierProduct`.
-- **Proposed Schema & Contract:**
-  - **Prisma Models:**
-    - `Warehouse`: `id`, `businessId`, `name`, `code`, `address` (`Json?`), `isDefault` (`Boolean`), `active` (`Boolean`), `createdAt`, `updatedAt`; partial unique index ensuring exactly one `isDefault = true` warehouse per supplier `businessId`.
-    - `InventoryLevel`: `id`, `businessId`, `variantId`, `warehouseId`, `availableQuantity` (`Int >= 0`), `reservedQuantity` (`Int >= 0`, system-only), `version` (`Int`), `updatedAt`; `@@unique([variantId, warehouseId])`.
-  - **Default Warehouse Lifecycle:** Auto-create `"Main Warehouse"` (`isDefault: true`) inside the same transaction when a `SUPPLIER` `Business` is created (`POST /api/v1/businesses`), plus a one-time backfill migration creating default warehouses for any existing `SUPPLIER` businesses lacking one.
-  - **Endpoints:**
-    - `GET /api/v1/supplier/warehouses`
-    - `POST /api/v1/supplier/warehouses`
-    - `PATCH /api/v1/supplier/warehouses/:warehouseId`
-    - `POST /api/v1/supplier/warehouses/:warehouseId/set-default`
-    - Enforce supplier business membership on all warehouse reads (`STAFF+`) and writes (`OWNER | MANAGER`), preventing any cross-business access.
+- **Status:** **DONE** for the backend warehouse and suspension rules.
+- **Implemented:** New and existing businesses get one default `MAIN` warehouse. Warehouses have business-unique codes, optional address/state, `ACTIVE`/`SUSPENDED` status and a suspension reason. They are suspended/reactivated through POST actions, not a delete route; the default cannot be suspended.
+- **Plan behavior:** `Plan.maxWarehouses` is configurable and defaults to `1` for both plans. Capacity counts active warehouses. Subscription plan changes suspend excess active warehouses with `PLAN_LIMIT`; increasing capacity reactivates eligible warehouses.
+- **Inventory behavior:** Suspended warehouses report zero availability and reject adjustments. Supplier suspension marks inventory rows `SUSPENDED`; reinstatement restores them to `ACTIVE`. The frontend warehouse-management screen is still separate work.
+- **Limitation:** No order reservation/fulfillment persistence exists yet, so the “release or fulfill already-held reservations” behavior cannot apply until those flows are built.
 
 ---
 
-### `BE-016` — Implement Inventory Bulk CSV Import (`POST /api/v1/supplier/inventory/import`)
+### `BE-016` — Asynchronous Inventory CSV Import
 
-- **Priority:** **P2 (Medium — Week 2 Follow-up)**
-- **Why Frontend Needs It:** `/dashboard/inventory` (`InventoryPage.tsx`) renders a disabled `"Import CSV"` primary button (`title="CSV import is coming soon"`). Once implemented, the frontend will wire a minimal CSV file picker and row-level result summary.
-- **Proposed Contract:**
-  - **Method & Path:** `POST /api/v1/supplier/inventory/import` (`multipart/form-data`, field `file`, `.csv` ≤ 5 MB).
-  - **CSV Columns:** `sku`, `direction` (`increase | decrease`) or signed `delta`, `quantity`, optional `warehouseCode`, optional `reason`.
-  - **Response `200`:** `{ "data": { "processed": 50, "updated": 48, "failed": 2, "errors": [{ "row": 14, "sku": "SF-LS-014", "message": "..." }] } }`.
+- **Status:** **DONE** for the backend; the frontend polling UI is assigned separately.
+- **Upload:** `POST /api/v1/supplier/inventory/import` accepts one UTF-8 `.csv` file up to 5 MB and 5,000 data rows. The exact header is `sku,warehouse_code,quantity`; quantity means the absolute new on-hand total. The endpoint stores the file, creates a `QUEUED` database job, enqueues BullMQ work, and returns `202`.
+- **Worker:** Streams the file and applies batches of 200 rows per transaction. Each row is checked against the supplier business, SKU, active warehouse, whole-number quantity, and reserved quantity. Valid rows set the stock total under row locks and write a delta ledger entry; invalid rows are recorded without blocking the batch.
+- **Recovery and status:** Progress counters and `lastProcessedRow` commit with each batch, so BullMQ retries resume without replaying committed updates. Jobs end as `COMPLETED`, `COMPLETED_WITH_ERRORS`, or `FAILED`. `GET /api/v1/supplier/inventory/imports/:jobId` returns progress and final row errors.
+- **Storage:** Local development uses a shared repository `.data/inventory-imports` directory (a shared Docker volume in Compose). Production can configure the storage adapter for an S3-compatible bucket with `IMPORT_STORAGE_DRIVER=s3` and `IMPORT_S3_*` environment variables.

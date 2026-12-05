@@ -2,8 +2,8 @@
 // (e.g. prisma/schema/orders.prisma) and run `npm run db:migrate`.
 
 generator client {
-  provider            = "prisma-client"
-  output              = "../../src/generated/prisma"
+  provider = "prisma-client"
+  output   = "../../src/generated/prisma"
 
   moduleFormat        = "esm"
   importFileExtension = "js"
@@ -14,28 +14,29 @@ datasource db {
 }
 
 model User {
-  id              String    @id @default(uuid())
-  firstName       String
-  lastName        String
-  email           String    @unique
-  phone           String?
-  passwordHash    String
- 
-  status          UserStatus @default(ACTIVE)
-  onboardingIntent BusinessType?
-  emailVerifiedAt DateTime?
-  phoneVerifiedAt DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  sessions        Session[]
-  verificationTokens VerificationToken[]
-  memberships     Membership[]
-  roleAssignments  UserRoleAssignment[]
-  supplierReviewEvents SupplierReviewEvent[] @relation("SupplierReviewActor")
-  reviewedSupplierProfiles SupplierProfile[] @relation("SupplierProfileReviewer")
-  businesses      Business[] @relation("BusinessOwner")
-  auditLogs       AuditLog[]
-  inventoryAdjustments InventoryLedger[]
+  id           String  @id @default(uuid())
+  firstName    String
+  lastName     String
+  email        String  @unique
+  phone        String?
+  passwordHash String
+
+  status                   UserStatus            @default(ACTIVE)
+  onboardingIntent         BusinessType?
+  emailVerifiedAt          DateTime?
+  phoneVerifiedAt          DateTime?
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
+  sessions                 Session[]
+  verificationTokens       VerificationToken[]
+  memberships              Membership[]
+  roleAssignments          UserRoleAssignment[]
+  supplierReviewEvents     SupplierReviewEvent[] @relation("SupplierReviewActor")
+  reviewedSupplierProfiles SupplierProfile[]     @relation("SupplierProfileReviewer")
+  businesses               Business[]            @relation("BusinessOwner")
+  auditLogs                AuditLog[]
+  inventoryAdjustments     InventoryLedger[]
+  createdInventoryImports  InventoryImportJob[] @relation("InventoryImportCreator")
 }
 
 enum UserStatus {
@@ -45,60 +46,64 @@ enum UserStatus {
 }
 
 model Session {
-  id String @id @default(uuid())
-  userId String
-  tokenHash String @unique
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
   expiresAt DateTime
   revokedAt DateTime?
-  createdAt DateTime @default(now())
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId])
 }
 
 model VerificationToken {
-  id String @id @default(uuid())
-  userId String
-  type VerificationType
-  tokenHash String @unique
-  expiresAt DateTime
+  id         String           @id @default(uuid())
+  userId     String
+  type       VerificationType
+  tokenHash  String           @unique
+  expiresAt  DateTime
   consumedAt DateTime?
-  createdAt DateTime @default(now())
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime         @default(now())
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, type])
 }
 
 model Business {
-  id String @id @default(uuid())
-  name String
-  slug String @unique
-  ownerId String
-  type BusinessType @default(RETAILER)
-  status BusinessStatus @default(ACTIVE)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  owner User @relation("BusinessOwner", fields: [ownerId], references: [id])
-  memberships Membership[]
-  roleAssignments UserRoleAssignment[]
-  phone String?
-  email String?
-  supplierProfile SupplierProfile?
-  activeSubscription BusinessSubscription?
+  id                   String                @id @default(uuid())
+  name                 String
+  slug                 String                @unique
+  ownerId              String
+  type                 BusinessType          @default(RETAILER)
+  status               BusinessStatus        @default(ACTIVE)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  owner                User                  @relation("BusinessOwner", fields: [ownerId], references: [id])
+  memberships          Membership[]
+  roleAssignments      UserRoleAssignment[]
+  phone                String?
+  email                String?
+  supplierProfile      SupplierProfile?
+  activeSubscription   BusinessSubscription?
   supplierReviewEvents SupplierReviewEvent[]
-  products Product[]
-  productVariants ProductVariant[]
-  warehouses Warehouse[]
-  auditLogs AuditLog[]
+  products             Product[]
+  productVariants      ProductVariant[]
+  warehouses           Warehouse[]
+  auditLogs            AuditLog[]
+  inventoryImports     InventoryImportJob[]
 }
 
 model Membership {
-  id String @id @default(uuid())
-  userId String
+  id         String       @id @default(uuid())
+  userId     String
   businessId String
-  role BusinessRole @default(STAFF)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  role       BusinessRole @default(STAFF)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
   @@unique([userId, businessId])
   @@index([businessId])
 }
@@ -148,62 +153,64 @@ enum RetailerAccess {
 }
 
 model SupplierProfile {
-  id              String                @id @default(uuid())
-  businessId      String                @unique
-  legalName       String?
-  description     String?
-  contactPhone    String?
-  originLocation  Json?
-  retailerAccess  RetailerAccess        @default(OPEN)
-  status          SupplierProfileStatus @default(DRAFT)
-  submittedAt     DateTime?
-  reviewedAt      DateTime?
+  id               String                @id @default(uuid())
+  businessId       String                @unique
+  legalName        String?
+  description      String?
+  contactPhone     String?
+  originLocation   Json?
+  retailerAccess   RetailerAccess        @default(OPEN)
+  status           SupplierProfileStatus @default(DRAFT)
+  submittedAt      DateTime?
+  reviewedAt       DateTime?
   reviewedByUserId String?
-  createdAt       DateTime              @default(now())
-  updatedAt       DateTime              @updatedAt
-  business        Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  reviewedBy      User?                 @relation("SupplierProfileReviewer", fields: [reviewedByUserId], references: [id])
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  business         Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  reviewedBy       User?                 @relation("SupplierProfileReviewer", fields: [reviewedByUserId], references: [id])
 }
 
 model SupplierStatusTransition {
-  id         String               @id @default(uuid())
+  id         String                @id @default(uuid())
   fromStatus SupplierProfileStatus
   toStatus   SupplierProfileStatus
-  createdAt  DateTime             @default(now())
+  createdAt  DateTime              @default(now())
+
   @@unique([fromStatus, toStatus])
 }
 
 model SupplierReviewEvent {
-  id         String                 @id @default(uuid())
-  businessId String
+  id          String                 @id @default(uuid())
+  businessId  String
   actorUserId String
-  action     SupplierReviewAction
-  fromStatus SupplierProfileStatus?
-  toStatus   SupplierProfileStatus
-  reason     String?
-  createdAt  DateTime               @default(now())
-  business   Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  actor      User                   @relation("SupplierReviewActor", fields: [actorUserId], references: [id])
+  action      SupplierReviewAction
+  fromStatus  SupplierProfileStatus?
+  toStatus    SupplierProfileStatus
+  reason      String?
+  createdAt   DateTime               @default(now())
+  business    Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  actor       User                   @relation("SupplierReviewActor", fields: [actorUserId], references: [id])
+
   @@index([businessId, createdAt])
 }
 
 model Role {
-  id          String           @id @default(uuid())
-  key         String           @unique
+  id          String               @id @default(uuid())
+  key         String               @unique
   name        String
   assignments UserRoleAssignment[]
   permissions RolePermission[]
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
 }
 
 model Permission {
-  id          String           @id @default(uuid())
-  key         String           @unique
-  name        String
-  roles       RolePermission[]
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  id        String           @id @default(uuid())
+  key       String           @unique
+  name      String
+  roles     RolePermission[]
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
 }
 
 model RolePermission {
@@ -211,33 +218,36 @@ model RolePermission {
   permissionId String
   role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
   permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
   @@id([roleId, permissionId])
 }
 
 model UserRoleAssignment {
-  id        String   @id @default(uuid())
-  userId    String
-  roleId    String
+  id         String    @id @default(uuid())
+  userId     String
+  roleId     String
   businessId String?
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  business  Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+
   @@unique([userId, roleId, businessId])
   @@index([businessId])
 }
 
 model Plan {
-  id          String           @id @default(uuid())
-  key         String           @unique
-  name        String
-  description String?
-  active      Boolean          @default(true)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  transitions PlanTransition[] @relation("PlanFrom")
-  incomingTransitions PlanTransition[] @relation("PlanTo")
-  subscriptions BusinessSubscription[]
+  id                  String                 @id @default(uuid())
+  key                 String                 @unique
+  name                String
+  description         String?
+  maxWarehouses       Int                    @default(1)
+  active              Boolean                @default(true)
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  transitions         PlanTransition[]       @relation("PlanFrom")
+  incomingTransitions PlanTransition[]       @relation("PlanTo")
+  subscriptions       BusinessSubscription[]
 }
 
 enum SubscriptionStatus {
@@ -257,15 +267,17 @@ model BusinessSubscription {
   updatedAt  DateTime           @updatedAt
   business   Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
   plan       Plan               @relation(fields: [planId], references: [id])
+
   @@index([planId])
 }
 
 model PlanTransition {
-  id          String   @id @default(uuid())
-  fromPlanId  String
-  toPlanId    String
-  createdAt   DateTime @default(now())
-  fromPlan    Plan     @relation("PlanFrom", fields: [fromPlanId], references: [id], onDelete: Cascade)
-  toPlan      Plan     @relation("PlanTo", fields: [toPlanId], references: [id], onDelete: Cascade)
+  id         String   @id @default(uuid())
+  fromPlanId String
+  toPlanId   String
+  createdAt  DateTime @default(now())
+  fromPlan   Plan     @relation("PlanFrom", fields: [fromPlanId], references: [id], onDelete: Cascade)
+  toPlan     Plan     @relation("PlanTo", fields: [toPlanId], references: [id], onDelete: Cascade)
+
   @@unique([fromPlanId, toPlanId])
 }
