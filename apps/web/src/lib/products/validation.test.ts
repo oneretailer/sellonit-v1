@@ -98,9 +98,13 @@ describe('payload building', () => {
       category: 'cat-1',
       sku: 'POLO-CTN-001',
       wholesalePrice: 250050,
+      maxMarkupKobo: null,
       stockQuantity: 25,
       imageIds: ['img-1', 'img-2'],
     });
+    expect(productInputFromValues({ ...complete, maxMarkup: '1,200.50' }, []).maxMarkupKobo).toBe(
+      120050,
+    );
   });
 
   it('tolerates grouped price text, blank draft fields, and defaults blank draft names', () => {
@@ -142,6 +146,13 @@ describe('server field errors', () => {
     });
     expect(
       serverErrorToFieldErrors(
+        new ApiError(409, 'DUPLICATE_SUPPLIER_SKU', 'Supplier SKU already exists'),
+      ),
+    ).toEqual({
+      sku: 'A product with this SKU already exists. Use a unique SKU.',
+    });
+    expect(
+      serverErrorToFieldErrors(
         new ApiError(422, 'VALIDATION_ERROR', 'defaultVariant.sku is required'),
       ),
     ).toEqual({ sku: PRODUCT_ERROR_MESSAGES.sku });
@@ -173,25 +184,40 @@ describe('PR #18 live catalogue validation (no photos/stock, variant required on
     ).toEqual({});
   });
 
-  it('requires SKU and positive price even when saving a draft on PR #18', () => {
+  it('treats supplierSku as optional while requiring positive price even on drafts', () => {
     expect(
       validateProduct({ ...EMPTY_PRODUCT_VALUES, name: 'Draft only' }, 0, 'draft', liveOptions),
     ).toEqual({
-      sku: PRODUCT_ERROR_MESSAGES.sku,
       wholesalePrice: PRODUCT_ERROR_MESSAGES.wholesalePrice,
     });
     expect(
       validateProduct(
         {
           ...EMPTY_PRODUCT_VALUES,
-          name: 'Draft with variant',
-          sku: 'DRF-1',
+          name: 'Draft without supplier SKU',
+          sku: '',
           wholesalePrice: '500',
+          maxMarkup: '150',
         },
         0,
         'draft',
         liveOptions,
       ),
     ).toEqual({});
+    expect(
+      validateProduct(
+        {
+          ...EMPTY_PRODUCT_VALUES,
+          name: 'Invalid markup',
+          wholesalePrice: '500',
+          maxMarkup: '-20',
+        },
+        0,
+        'draft',
+        liveOptions,
+      ),
+    ).toEqual({
+      maxMarkup: PRODUCT_ERROR_MESSAGES.maxMarkupInvalid,
+    });
   });
 });

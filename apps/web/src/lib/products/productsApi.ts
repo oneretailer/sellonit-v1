@@ -44,6 +44,8 @@ import type {
 export const LIVE_CATALOGUE_CAPABILITIES: ProductCapabilities = {
   images: false,
   stock: false,
+  generatedSku: true,
+  pricingRule: true,
   categoriesEndpoint: false,
   summaryEndpoint: false,
   serverStatusAndCategoryFilters: false,
@@ -54,6 +56,8 @@ export const LIVE_CATALOGUE_CAPABILITIES: ProductCapabilities = {
 export const FULL_CATALOGUE_CAPABILITIES: ProductCapabilities = {
   images: true,
   stock: true,
+  generatedSku: false,
+  pricingRule: true,
   categoriesEndpoint: true,
   summaryEndpoint: true,
   serverStatusAndCategoryFilters: true,
@@ -67,6 +71,7 @@ type RawProductPayload = Partial<WorkspaceProductDto> & {
   description?: string;
   category?: string;
   sku?: string;
+  supplierSku?: string | null;
   wholesalePrice?: number;
   stockQuantity?: number | null;
   status: string;
@@ -120,6 +125,14 @@ function normalizePricingRule(
 function normalizeProduct(raw: RawProductPayload): Product {
   const variant = raw.defaultVariant;
   const sku = typeof variant?.sku === 'string' ? variant.sku : (raw.sku ?? '');
+  const supplierSku =
+    variant !== undefined
+      ? typeof variant.supplierSku === 'string'
+        ? variant.supplierSku
+        : null
+      : raw.supplierSku !== undefined
+        ? raw.supplierSku
+        : undefined;
   const wholesalePrice =
     typeof variant?.basePriceKobo === 'number'
       ? variant.basePriceKobo
@@ -136,6 +149,7 @@ function normalizeProduct(raw: RawProductPayload): Product {
     description: raw.description ?? '',
     category: raw.category ?? '',
     sku,
+    ...(supplierSku !== undefined ? { supplierSku } : {}),
     wholesalePrice,
     stockQuantity,
     status: normalizeProductStatus(raw.status),
@@ -148,6 +162,11 @@ function normalizeProduct(raw: RawProductPayload): Product {
   };
 }
 
+function normalizeSupplierSku(sku: string | undefined): string | null {
+  const trimmed = sku?.trim() ?? '';
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 function toCreateRequest(
   businessId: string | null,
   input: ProductInput,
@@ -158,7 +177,7 @@ function toCreateRequest(
     description: input.description,
     category: input.category,
     defaultVariant: {
-      supplierSku: input.sku,
+      supplierSku: normalizeSupplierSku(input.sku),
       basePriceKobo: input.wholesalePrice,
     },
   };
@@ -174,9 +193,9 @@ function toUpdateRequest(
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.category !== undefined ? { category: input.category } : {}),
   };
-  if (input.sku !== undefined && input.wholesalePrice !== undefined) {
+  if (input.wholesalePrice !== undefined) {
     payload.defaultVariant = {
-      supplierSku: input.sku,
+      ...(input.sku !== undefined ? { supplierSku: normalizeSupplierSku(input.sku) } : {}),
       basePriceKobo: input.wholesalePrice,
     };
   }
