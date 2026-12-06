@@ -77,7 +77,7 @@ export type InventoryListParams = {
 export type StockAdjustmentInput = {
   direction: AdjustmentDirection;
   quantity: number;
-  variantId?: string;
+  variantId: string;
   warehouseId?: string;
   reason?: string;
 };
@@ -137,5 +137,6 @@ export type UploadCsvImportOptions = {
 export type PollCsvImportOptions = {
   signal?: AbortSignal;
   intervalMs?: number;
+  timeoutMs?: number;
   onUpdate?: (status: InventoryImportJobStatus) => void;
 };

@@ -28,9 +28,15 @@ export function presentError(error: unknown): ErrorPresentation {
         kind: 'auth',
       };
     case 'FORBIDDEN':
+      return {
+        message:
+          'You do not have the required business permission (product read, product write, or pricing) for this action.',
+        retryable: false,
+        kind: 'access',
+      };
     case 'UNAUTHORIZED_BUSINESS_ACCESS':
       return {
-        message: 'You do not have permission to perform this action.',
+        message: 'You do not have membership access to this business.',
         retryable: false,
         kind: 'access',
       };

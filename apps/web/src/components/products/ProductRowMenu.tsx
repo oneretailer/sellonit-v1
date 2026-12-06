@@ -4,11 +4,36 @@
  * The "···" row menu: Publish/Unpublish + Delete. Keyboard: Enter/Space opens
  * (native button), arrows cycle items, Escape closes and refocuses the
  * trigger, outside click closes. Hides unsupported actions cleanly when
- * backend endpoints (`unpublish`, `DELETE`) are not mounted.
+ * backend endpoints (`unpublish`, `DELETE`) are not mounted, and disables
+ * "Publish" with an explicit pre-flight reason when backend publish guards
+ * (`APPROVED` supplier profile, active default warehouse, variant SKU + price > 0)
+ * are known to be unmet.
  */
 import { useEffect, useRef, useState } from 'react';
 import { DashboardIcon } from '@/components/dashboard/icons';
 import type { Product } from '@/lib/products/types';
+import type { SupplierProfileStatus } from '@/lib/supplier/supplierProfileApi';
+
+export type ProductPublishPreflight = {
+  supplierStatus?: SupplierProfileStatus;
+  hasActiveDefaultWarehouse?: boolean;
+};
+
+export function getProductPublishDisabledReason(
+  product: Pick<Product, 'sku' | 'wholesalePrice'>,
+  preflight?: ProductPublishPreflight,
+): string | null {
+  if (preflight?.supplierStatus !== undefined && preflight.supplierStatus !== 'APPROVED') {
+    return 'Supplier profile must be approved before publishing.';
+  }
+  if (preflight?.hasActiveDefaultWarehouse === false) {
+    return 'An active default MAIN warehouse is required before publishing.';
+  }
+  if (!product.sku.trim() || product.wholesalePrice <= 0) {
+    return 'Add a variant SKU and price above ₦0 before publishing.';
+  }
+  return null;
+}
 
 export function ProductRowMenu({
   product,
@@ -16,6 +41,7 @@ export function ProductRowMenu({
   onDelete,
   canUnpublish = true,
   canDelete = true,
+  publishDisabledReason = null,
   disabled = false,
 }: {
   product: Product;
@@ -23,6 +49,7 @@ export function ProductRowMenu({
   onDelete: (product: Product) => void;
   canUnpublish?: boolean;
   canDelete?: boolean;
+  publishDisabledReason?: string | null;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -33,6 +60,9 @@ export function ProductRowMenu({
   const canPublish = product.status === 'draft';
   const showTogglePublish = canPublish || (product.status === 'published' && canUnpublish);
   const showDelete = canDelete;
+  const publishBlockedReason = canPublish
+    ? (publishDisabledReason ?? getProductPublishDisabledReason(product))
+    : null;
 
   useEffect(() => {
     if (!open) return;
@@ -91,24 +121,34 @@ export function ProductRowMenu({
           ref={menuRef}
           role="menu"
           aria-label={`Actions for ${product.name}`}
-          className="absolute right-0 top-full z-20 mt-1 w-44 rounded-ws-card border border-line bg-surface p-1 shadow-ws-toast"
+          className="absolute right-0 top-full z-20 mt-1 w-56 rounded-ws-card border border-line bg-surface p-1 shadow-ws-toast"
         >
           {showTogglePublish ? (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onTogglePublish(product);
-              }}
-              className="flex min-h-9 w-full items-center gap-2 rounded-ws-control px-3 text-left text-[length:var(--text-ws-body)] text-ink transition-colors hover:bg-canvas"
-            >
-              <DashboardIcon
-                name={product.status === 'published' ? 'box' : 'check-circle'}
-                className="size-4 text-subtle"
-              />
-              {product.status === 'published' ? 'Unpublish' : 'Publish'}
-            </button>
+            <div className="flex flex-col">
+              <button
+                type="button"
+                role="menuitem"
+                disabled={Boolean(publishBlockedReason)}
+                title={publishBlockedReason ?? undefined}
+                onClick={() => {
+                  if (publishBlockedReason) return;
+                  close();
+                  onTogglePublish(product);
+                }}
+                className="flex min-h-9 w-full items-center gap-2 rounded-ws-control px-3 text-left text-[length:var(--text-ws-body)] text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <DashboardIcon
+                  name={product.status === 'published' ? 'box' : 'check-circle'}
+                  className="size-4 text-subtle"
+                />
+                {product.status === 'published' ? 'Unpublish' : 'Publish'}
+              </button>
+              {publishBlockedReason ? (
+                <p className="px-3 pb-2 pt-0.5 text-[11px] leading-4 text-subtle">
+                  {publishBlockedReason}
+                </p>
+              ) : null}
+            </div>
           ) : null}
           {showDelete ? (
             <button

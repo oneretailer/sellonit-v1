@@ -26,8 +26,10 @@ export const inventoryKeys = {
     warehouseId
       ? (['inventory-summary', businessId, warehouseId] as const)
       : (['inventory-summary', businessId] as const),
-  ledger: (businessId: string | null, variantId: string) =>
-    ['inventory-ledger', businessId, variantId] as const,
+  ledger: (businessId: string | null, variantId: string, warehouseId?: string) =>
+    warehouseId
+      ? (['inventory-ledger', businessId, variantId, warehouseId] as const)
+      : (['inventory-ledger', businessId, variantId] as const),
   warehouses: (businessId: string | null) => ['supplier-warehouses', businessId] as const,
 };
 
@@ -80,6 +82,11 @@ export function useWarehouses() {
   });
 }
 
+/**
+ * Adjusts stock via `POST /supplier/inventory/adjustments` (returns counts only)
+ * and invalidates/refetches inventory + products queries rather than mutating
+ * cached rows with partial count payloads.
+ */
 export function useAdjustStock() {
   const queryClient = useQueryClient();
   const { activeBusiness } = useBusiness();
@@ -87,16 +94,14 @@ export function useAdjustStock() {
 
   return useMutation({
     mutationFn: ({
-      productId,
       input,
       signal,
       idempotencyKey,
     }: {
-      productId: string;
       input: StockAdjustmentInput;
       signal?: AbortSignal;
       idempotencyKey?: string;
-    }) => inventoryApi.adjustStock(productId, input, { signal, idempotencyKey }),
+    }) => inventoryApi.adjustStock(input, { signal, idempotencyKey }),
     onSuccess: () => invalidateInventoryAndProducts(queryClient, businessId),
   });
 }

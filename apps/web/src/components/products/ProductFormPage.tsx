@@ -5,11 +5,12 @@
  *
  * - React Hook Form holds raw text values (price stays decimal naira text;
  *   conversion to kobo happens once, in productInputFromValues).
- * - Publish validates every required field + ≥1 photo, shows the dismissible
+ * - Live contract (`CreateWorkspaceProductRequest` / `UpdateWorkspaceProductRequest`):
+ *   product photos are not required while product image upload is unmounted,
+ *   and `defaultVariant.basePriceKobo > 0` is required even when saving a draft.
+ *   Publish validates every required field, shows the dismissible
  *   "Product not published" alert, focuses the first invalid field, then asks
- *   for confirmation. Save draft allows any field/photo to be filled in
- *   (defaulting blank names to "Untitled product") and redirects with a
- *   "Draft saved" toast.
+ *   for confirmation.
  * - Dirty state registers the shared NavigationGuard and a beforeunload listener.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

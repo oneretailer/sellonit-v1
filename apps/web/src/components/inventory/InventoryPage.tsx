@@ -4,6 +4,12 @@
  * `/dashboard/inventory` — supplier inventory & warehouse management list.
  * Synced with PR #20 (`/supplier/warehouses*`, `/supplier/inventory*`) and
  * PR #21 (`/supplier/inventory/import`, `/supplier/inventory/imports/:jobId`).
+ *
+ * Note: `GET /supplier/inventory` returns one row per `(variant, warehouse)`
+ * stock record without a server pagination envelope; summary totals, tab
+ * filtering, search, and pagination are computed client-side in `inventoryApi`.
+ * All live inventory/warehouse mutations and CSV import polling require
+ * `product:write` (`supplier.routes.ts`).
  */
 import Link from 'next/link';
 import { useState } from 'react';
@@ -19,6 +25,7 @@ import { PRODUCTS_PAGE_SIZE } from '@/lib/inventory/constants';
 import { useInventoryList, useInventorySummary, useWarehouses } from '@/lib/inventory/queries';
 import type { InventoryItem, InventoryTab } from '@/lib/inventory/types';
 import { PRODUCT_ROUTES } from '@/lib/products/constants';
+import { presentError } from '@/lib/workspace/errors';
 import { AdjustStockDialog } from './AdjustStockDialog';
 import { ImportCsvDialog } from './ImportCsvDialog';
 import { InventoryLedgerDialog } from './InventoryLedgerDialog';
@@ -28,14 +35,17 @@ import { useInventoryFilters } from './useInventoryFilters';
 const countFormat = new Intl.NumberFormat('en-NG', { maximumFractionDigits: 0 });
 
 const TABS: readonly { id: InventoryTab; label: string }[] = [
-  { id: 'all', label: 'All products' },
+  { id: 'all', label: 'All stock' },
   { id: 'low-stock', label: 'Low stock' },
   { id: 'out-of-stock', label: 'Out of stock' },
   { id: 'in-stock', label: 'In stock' },
 ];
 
 function rowKey(item: InventoryItem): string {
-  return item.stockId ?? `${item.productId}-${item.warehouseId ?? 'default'}`;
+  return (
+    item.stockId ??
+    `${item.variantId ?? item.productId}-${item.warehouseId ?? item.warehouseCode ?? 'default'}`
+  );
 }
 
 function InventoryThumb({ item }: { item: InventoryItem }) {
@@ -81,8 +91,7 @@ export function InventoryPage() {
     trigger: HTMLElement | null;
   }>({ open: false, trigger: null });
 
-  const canAdjust = can('inventory:write');
-  const canCreateProduct = can('product:write');
+  const canWrite = can('product:write');
 
   const warehouseList = warehouses.data ?? [];
   const defaultWarehouseCode =
@@ -103,7 +112,9 @@ export function InventoryPage() {
   const to = total === 0 ? 0 : Math.min(from + Math.max(rows.length, 1) - 1, total);
 
   const isLoading = list.isPending;
+  const listErrorPresentation = list.isError ? presentError(list.error) : null;
   const apiUnavailable = list.isError && isEndpointNotImplemented(list.error);
+  const accessDenied = list.isError && listErrorPresentation?.kind === 'access';
   const isTrueEmpty = !isLoading && !list.isError && total === 0 && !hasActiveFilters;
   const isSearchOrTabEmpty = !isLoading && !list.isError && rows.length === 0 && hasActiveFilters;
 
@@ -125,7 +136,7 @@ export function InventoryPage() {
             Manage available stock manually, across warehouses, or through CSV import.
           </p>
         </div>
-        {!apiUnavailable ? (
+        {!apiUnavailable && !accessDenied ? (
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
@@ -135,7 +146,7 @@ export function InventoryPage() {
               <DashboardIcon name="business" className="size-4 text-subtle" />
               Warehouses
             </button>
-            {canAdjust ? (
+            {canWrite ? (
               <button
                 type="button"
                 onClick={(event) => setCsvState({ open: true, trigger: event.currentTarget })}
@@ -149,12 +160,12 @@ export function InventoryPage() {
         ) : null}
       </div>
 
-      {/* Three stat cards */}
+      {/* Three stat cards (count `(variant, warehouse)` stock rows) */}
       <div className="grid gap-4 sm:grid-cols-3" aria-busy={statsLoading}>
         <ProductStatCard
-          label="Total products"
+          label="Total stock rows"
           value={countFormat.format(summary.data?.total ?? 0)}
-          subline="Products in your catalogue"
+          subline="Variant stock rows across warehouses"
           icon="products"
           tone="gray"
           isLoading={statsLoading}
@@ -162,7 +173,7 @@ export function InventoryPage() {
         <ProductStatCard
           label="Low stock"
           value={countFormat.format(summary.data?.low ?? 0)}
-          subline="Products needing attention"
+          subline="Stock rows needing attention"
           icon="alert"
           tone="orange"
           isLoading={statsLoading}
@@ -170,7 +181,7 @@ export function InventoryPage() {
         <ProductStatCard
           label="Out of stock"
           value={countFormat.format(summary.data?.out ?? 0)}
-          subline="Products with no available stock"
+          subline="Stock rows with no available stock"
           icon="box"
           tone="red"
           isLoading={statsLoading}
@@ -262,6 +273,19 @@ export function InventoryPage() {
                 className="min-h-[40vh] border-0"
               />
             </div>
+          ) : accessDenied ? (
+            <div className="p-4 sm:p-6">
+              <StatePanel
+                icon="lock"
+                tone="cream"
+                title="You don't have permission to view inventory"
+                description={
+                  listErrorPresentation?.message ??
+                  'Inventory requires product read access in this supplier business.'
+                }
+                className="min-h-[40vh] border-0"
+              />
+            </div>
           ) : list.isError ? (
             <div className="p-4 sm:p-6">
               <StatePanel
@@ -294,7 +318,7 @@ export function InventoryPage() {
                 className="min-h-[40vh] border-0"
                 actions={
                   <div className="flex flex-wrap items-center justify-center gap-3">
-                    {canCreateProduct ? (
+                    {canWrite ? (
                       <Link
                         href={PRODUCT_ROUTES.new}
                         className="inline-flex min-h-11 items-center gap-2 rounded-ws-control bg-primary px-6 text-[length:var(--text-ws-body)] font-semibold text-on-primary transition-colors hover:bg-primary-hover"
@@ -303,7 +327,7 @@ export function InventoryPage() {
                         Add product
                       </Link>
                     ) : null}
-                    {canAdjust ? (
+                    {canWrite ? (
                       <button
                         type="button"
                         onClick={(event) =>
@@ -325,7 +349,7 @@ export function InventoryPage() {
                 icon="search"
                 tone="gray"
                 title="No products match your search"
-                description="Try a different search term or warehouse filter, or clear filters to see all products."
+                description="Try a different search term or warehouse filter, or clear filters to see all stock rows."
                 className="min-h-[40vh] border-0"
                 actions={
                   <button
@@ -430,14 +454,20 @@ export function InventoryPage() {
                                 Ledger
                               </button>
                             ) : null}
-                            {canAdjust ? (
+                            {canWrite ? (
                               <button
                                 type="button"
+                                disabled={!item.variantId}
+                                title={
+                                  item.variantId
+                                    ? undefined
+                                    : 'Add a product variant before adjusting stock'
+                                }
                                 aria-label={`Adjust stock for ${item.name}`}
                                 onClick={(event) =>
                                   setAdjustState({ item, trigger: event.currentTarget })
                                 }
-                                className="inline-flex min-h-9 items-center justify-center rounded-ws-control border border-primary bg-surface px-3.5 text-[length:var(--text-ws-body)] font-medium text-primary transition-colors hover:bg-primary-tint"
+                                className="inline-flex min-h-9 items-center justify-center rounded-ws-control border border-primary bg-surface px-3.5 text-[length:var(--text-ws-body)] font-medium text-primary transition-colors hover:bg-primary-tint disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 Adjust stock
                               </button>
@@ -516,14 +546,20 @@ export function InventoryPage() {
                           Ledger
                         </button>
                       ) : null}
-                      {canAdjust ? (
+                      {canWrite ? (
                         <button
                           type="button"
+                          disabled={!item.variantId}
+                          title={
+                            item.variantId
+                              ? undefined
+                              : 'Add a product variant before adjusting stock'
+                          }
                           aria-label={`Adjust stock for ${item.name}`}
                           onClick={(event) =>
                             setAdjustState({ item, trigger: event.currentTarget })
                           }
-                          className="inline-flex min-h-10 flex-1 items-center justify-center rounded-ws-control border border-primary bg-surface px-4 text-[length:var(--text-ws-body)] font-medium text-primary transition-colors hover:bg-primary-tint"
+                          className="inline-flex min-h-10 flex-1 items-center justify-center rounded-ws-control border border-primary bg-surface px-4 text-[length:var(--text-ws-body)] font-medium text-primary transition-colors hover:bg-primary-tint disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           Adjust stock
                         </button>
@@ -546,7 +582,7 @@ export function InventoryPage() {
         {!isLoading && !list.isError && total > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3.5 sm:px-5">
             <p className="text-[length:var(--text-ws-body)] text-subtle">
-              Showing {from}–{to} of {countFormat.format(total)} products
+              Showing {from}–{to} of {countFormat.format(total)} stock rows
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -587,7 +623,7 @@ export function InventoryPage() {
 
       {ledgerState ? (
         <InventoryLedgerDialog
-          key={ledgerState.item.variantId ?? ledgerState.item.productId}
+          key={`${ledgerState.item.variantId ?? ledgerState.item.productId}-${ledgerState.item.warehouseId ?? 'default'}`}
           open={ledgerState !== null}
           item={ledgerState.item}
           returnFocusTo={ledgerState.trigger}

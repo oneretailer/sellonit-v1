@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getSessionContext } from '@/lib/workspace/api';
 import { workspaceKeys } from '@/lib/workspace/queryKeys';
 import type { Feature, Permission, SessionContext } from '@/lib/workspace/types';
-import { ApiError } from '@/lib/api-client';
+import { ApiError, onSessionExpired, SESSION_EXPIRED_STORAGE_KEY } from '@/lib/api-client';
 import { getMe } from './api';
 import { logout } from './authService';
 import type { AuthSessionStatus } from './authDestination';
@@ -176,6 +176,13 @@ export function AuthSessionProvider({
 
   const acceptAuthenticatedUser = useCallback(
     (nextUser: AuthUser) => {
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.removeItem(SESSION_EXPIRED_STORAGE_KEY);
+        } catch {
+          // Ignore unavailable storage.
+        }
+      }
       writeSessionHint(nextUser);
       setUser(nextUser);
       setStatus('authenticated');
@@ -204,14 +211,51 @@ export function AuthSessionProvider({
   }, [acceptAuthenticatedUser]);
 
   const signOut = useCallback(async () => {
-    // Only clear local state after the server confirms the cookie is gone;
-    // a failed revoke keeps the session (no fake sign-out).
-    await logout();
+    try {
+      await logout();
+    } catch (error) {
+      // If the session cookie already expired on the server (401), treat sign-out
+      // as complete; rethrow network/5xx failures so we never fake sign-out while
+      // an active HttpOnly cookie could still remain set.
+      if (!(error instanceof ApiError && error.status === 401)) {
+        throw error;
+      }
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(SESSION_EXPIRED_STORAGE_KEY);
+      } catch {
+        // Ignore unavailable storage.
+      }
+    }
     clearSessionHint();
     setUser(null);
     setStatus('unauthenticated');
     queryClient.clear();
   }, [queryClient]);
+
+  // Backend follow-up: `POST /auth/refresh` is not implemented yet. When any
+  // non-auth API call fails with 401 while authenticated, clear local session
+  // state immediately so route guards redirect to `/auth/login` with a
+  // "Your session has expired" message instead of leaving pages hitting 401s.
+  useEffect(() => {
+    return onSessionExpired(() => {
+      if (status !== 'authenticated') {
+        if (typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.removeItem(SESSION_EXPIRED_STORAGE_KEY);
+          } catch {
+            // Ignore unavailable storage.
+          }
+        }
+        return;
+      }
+      clearSessionHint();
+      setUser(null);
+      setStatus('unauthenticated');
+      queryClient.clear();
+    });
+  }, [queryClient, status]);
 
   useEffect(() => {
     if (initialSession.status === 'authenticated' && initialSession.user) {

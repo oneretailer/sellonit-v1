@@ -5,7 +5,7 @@
  *
  * Supports both:
  *  - Live PR #21 async import (`twoStepCsvPreview === false`):
- *      `idle` → `selected` → `uploading` → `processing` (polls `GET /supplier/inventory/imports/:jobId`) → `complete` | `errors` | `failed`
+ *      `idle` → `selected` → `uploading` → `processing` (polls `GET /supplier/inventory/imports/:jobId` with 120s timeout) → `complete` | `errors` | `failed`
  *  - Dev-mock two-step preview (`twoStepCsvPreview === true`):
  *      `idle` → `selected` → `uploading` → `validating` → `errors` | `ready` → `complete` | `failed`
  */
@@ -16,15 +16,16 @@ import { InlineError } from '@/components/reuseable/InlineError';
 import { Spinner } from '@/components/reuseable/Spinner';
 import { Dialog, dialogPrimaryClass, dialogSecondaryClass } from '@/components/workspace/Dialog';
 import { useToast } from '@/components/workspace/ToastProvider';
-import { isEndpointNotImplemented } from '@/lib/api-client';
+import { ApiError, isEndpointNotImplemented } from '@/lib/api-client';
 import { useBusiness } from '@/lib/business/BusinessProvider';
 import { cn } from '@/lib/cn';
-import { inventoryApi } from '@/lib/inventory/inventoryApi';
+import { CSV_IMPORT_TIMEOUT_CODE, inventoryApi } from '@/lib/inventory/inventoryApi';
 import { invalidateInventoryAndProducts, useConfirmCsvImport } from '@/lib/inventory/queries';
 import type {
   CsvImportRowError,
   CsvImportRowPreview,
   CsvImportStage,
+  InventoryImportJobStatus,
   InventoryItem,
 } from '@/lib/inventory/types';
 import { buildInventoryCsvTemplate } from '@/lib/inventory/validation';
@@ -33,10 +34,10 @@ import { presentError } from '@/lib/workspace/errors';
 const countFormat = new Intl.NumberFormat('en-NG', { maximumFractionDigits: 0 });
 
 const MOCK_RESERVED_NOTE =
-  "You'll review validation results before confirming the import. Reserved stock is system-managed and cannot be changed here.";
+  "Dev preview only — live rules differ. You'll review validation results before confirming the import. Reserved stock is system-managed and cannot be changed here.";
 
 const LIVE_RESERVED_NOTE =
-  'Each valid row adds quantity to on-hand stock for that platform SKU and warehouse code. Reserved stock is system-managed and cannot be changed here.';
+  'Each valid row sets quantity on hand to the number in the file, for that product variant SKU and warehouse code. Reserved stock is system-managed and cannot be changed here.';
 
 type MachineState = {
   stage: CsvImportStage;
@@ -157,8 +158,9 @@ export function ImportCsvDialog({
   const abortRef = useRef<AbortController | null>(null);
   const notify = useToast();
   const queryClient = useQueryClient();
-  const { activeBusiness } = useBusiness();
+  const { activeBusiness, can } = useBusiness();
   const businessId = activeBusiness?.id ?? null;
+  const canWrite = can('product:write');
   const confirmMutation = useConfirmCsvImport();
   const { twoStepCsvPreview } = inventoryApi.getCapabilities();
 
@@ -208,7 +210,7 @@ export function ImportCsvDialog({
   }
 
   function selectFile(file: File | undefined) {
-    if (!file) return;
+    if (!file || !canWrite) return;
     if (!isCsvFile(file)) {
       setFileRejectError('Choose a .csv file. Only .csv files are supported.');
       return;
@@ -232,8 +234,111 @@ export function ImportCsvDialog({
     selectFile(event.dataTransfer.files[0]);
   }
 
+  async function applyTerminalJobStatus(finalStatus: InventoryImportJobStatus) {
+    if (finalStatus.successfulRows > 0) {
+      await invalidateInventoryAndProducts(queryClient, businessId);
+    }
+
+    if (finalStatus.status === 'FAILED') {
+      setMachine((prev) => ({
+        ...prev,
+        stage: 'failed',
+        jobId: undefined,
+        failureMessage:
+          finalStatus.failureMessage ?? 'We could not process this CSV file. Try again.',
+      }));
+      return;
+    }
+
+    if (finalStatus.status === 'COMPLETED_WITH_ERRORS') {
+      setMachine((prev) => ({
+        ...prev,
+        stage: 'errors',
+        jobId: undefined,
+        updatedCount: finalStatus.successfulRows,
+        rowErrors: finalStatus.errors,
+      }));
+      if (finalStatus.successfulRows > 0) {
+        notify({
+          title: 'CSV import completed with errors',
+          description: `Processed ${countFormat.format(finalStatus.successfulRows)} ${finalStatus.successfulRows === 1 ? 'row' : 'rows'}; ${countFormat.format(finalStatus.errorRows)} ${finalStatus.errorRows === 1 ? 'row' : 'rows'} skipped.`,
+        });
+      }
+      return;
+    }
+
+    const count = finalStatus.successfulRows;
+    setMachine((prev) => ({
+      ...prev,
+      stage: 'complete',
+      jobId: undefined,
+      updatedCount: count,
+      progress: 100,
+    }));
+    notify({
+      title: 'Stock imported',
+      description: `Processed ${countFormat.format(count)} ${count === 1 ? 'row' : 'rows'} from your CSV file.`,
+    });
+  }
+
+  async function pollImportJob(jobId: string, controller: AbortController) {
+    const finalStatus = await inventoryApi.pollCsvImportJob(jobId, {
+      signal: controller.signal,
+      onUpdate: (status) => {
+        setMachine((prev) => ({
+          ...prev,
+          totalRows: status.totalRows,
+          processedRows: status.processedRows,
+          updatedCount: status.successfulRows,
+          progress:
+            status.totalRows > 0 ? Math.round((status.processedRows / status.totalRows) * 100) : 50,
+        }));
+      },
+    });
+    if (controller.signal.aborted) return;
+    await applyTerminalJobStatus(finalStatus);
+  }
+
+  function handleLiveImportError(caught: unknown) {
+    if (caught instanceof DOMException && caught.name === 'AbortError') return;
+    const unmounted = isEndpointNotImplemented(caught);
+    const isTimeout = caught instanceof ApiError && caught.code === CSV_IMPORT_TIMEOUT_CODE;
+    setMachine((prev) => ({
+      ...prev,
+      stage: 'failed',
+      endpointUnmounted: unmounted,
+      failureMessage: unmounted
+        ? 'CSV stock import is not available on the server yet.'
+        : isTimeout
+          ? 'Import timed out — check the job status and try again.'
+          : presentError(caught).message,
+    }));
+  }
+
+  async function checkExistingJobStatus() {
+    if (!machine.jobId || !canWrite) return;
+    const jobId = machine.jobId;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setMachine((prev) => ({
+      ...prev,
+      stage: 'processing',
+      failureMessage: null,
+    }));
+
+    try {
+      await pollImportJob(jobId, controller);
+    } catch (caught) {
+      if (controller.signal.aborted) return;
+      handleLiveImportError(caught);
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  }
+
   async function startLiveAsyncImport() {
-    if (!machine.file) return;
+    if (!machine.file || !canWrite) return;
     const file = machine.file;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -241,6 +346,7 @@ export function ImportCsvDialog({
     setMachine((prev) => ({
       ...prev,
       stage: 'uploading',
+      jobId: undefined,
       progress: 0,
       failureMessage: null,
       endpointUnmounted: false,
@@ -269,82 +375,17 @@ export function ImportCsvDialog({
             : 15,
       }));
 
-      const finalStatus = await inventoryApi.pollCsvImportJob(accepted.jobId, {
-        signal: controller.signal,
-        onUpdate: (status) => {
-          setMachine((prev) => ({
-            ...prev,
-            totalRows: status.totalRows,
-            processedRows: status.processedRows,
-            updatedCount: status.successfulRows,
-            progress:
-              status.totalRows > 0
-                ? Math.round((status.processedRows / status.totalRows) * 100)
-                : 50,
-          }));
-        },
-      });
-      if (controller.signal.aborted) return;
-
-      if (finalStatus.successfulRows > 0) {
-        await invalidateInventoryAndProducts(queryClient, businessId);
-      }
-
-      if (finalStatus.status === 'FAILED') {
-        setMachine((prev) => ({
-          ...prev,
-          stage: 'failed',
-          failureMessage:
-            finalStatus.failureMessage ?? 'We could not process this CSV file. Try again.',
-        }));
-        return;
-      }
-
-      if (finalStatus.status === 'COMPLETED_WITH_ERRORS') {
-        setMachine((prev) => ({
-          ...prev,
-          stage: 'errors',
-          updatedCount: finalStatus.successfulRows,
-          rowErrors: finalStatus.errors,
-        }));
-        if (finalStatus.successfulRows > 0) {
-          notify({
-            title: 'CSV import completed with errors',
-            description: `Imported ${countFormat.format(finalStatus.successfulRows)} ${finalStatus.successfulRows === 1 ? 'row' : 'rows'}; ${countFormat.format(finalStatus.errorRows)} ${finalStatus.errorRows === 1 ? 'row' : 'rows'} skipped.`,
-          });
-        }
-        return;
-      }
-
-      const count = finalStatus.successfulRows;
-      setMachine((prev) => ({
-        ...prev,
-        stage: 'complete',
-        updatedCount: count,
-        progress: 100,
-      }));
-      notify({
-        title: 'Stock imported',
-        description: `Updated available stock for ${countFormat.format(count)} ${count === 1 ? 'row' : 'rows'}.`,
-      });
+      await pollImportJob(accepted.jobId, controller);
     } catch (caught) {
       if (controller.signal.aborted) return;
-      if (caught instanceof DOMException && caught.name === 'AbortError') return;
-      const unmounted = isEndpointNotImplemented(caught);
-      setMachine((prev) => ({
-        ...prev,
-        stage: 'failed',
-        endpointUnmounted: unmounted,
-        failureMessage: unmounted
-          ? 'CSV stock import is not available on the server yet.'
-          : presentError(caught).message,
-      }));
+      handleLiveImportError(caught);
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
   }
 
   async function startUploadAndValidation() {
+    if (!canWrite) return;
     if (!twoStepCsvPreview) {
       await startLiveAsyncImport();
       return;
@@ -463,6 +504,19 @@ export function ImportCsvDialog({
   const uploadCtaLabel = twoStepCsvPreview ? 'Upload file' : 'Start import';
 
   function renderActions() {
+    if (!canWrite) {
+      return (
+        <button
+          type="button"
+          data-dialog-safe
+          onClick={handleCancelOrClose}
+          className={dialogPrimaryClass}
+        >
+          Close
+        </button>
+      );
+    }
+
     switch (machine.stage) {
       case 'idle':
         return (
@@ -623,6 +677,14 @@ export function ImportCsvDialog({
               <button type="button" onClick={onClose} className={dialogPrimaryClass}>
                 Close
               </button>
+            ) : machine.jobId ? (
+              <button
+                type="button"
+                onClick={() => void checkExistingJobStatus()}
+                className={dialogPrimaryClass}
+              >
+                Check status
+              </button>
             ) : (
               <button
                 type="button"
@@ -666,11 +728,22 @@ export function ImportCsvDialog({
         accept=".csv,text/csv"
         className="sr-only"
         aria-label="Choose CSV file"
-        disabled={busy}
+        disabled={busy || !canWrite}
         onChange={onFileInputChange}
       />
 
-      {!twoStepCsvPreview && (machine.stage === 'idle' || machine.stage === 'selected') ? (
+      {!canWrite ? (
+        <p
+          role="alert"
+          className="rounded-ws-card border border-warning/30 bg-warning-tint px-4 py-3 text-[length:var(--text-ws-body)] text-warning"
+        >
+          You need product write access in this business to upload or check CSV stock imports.
+        </p>
+      ) : null}
+
+      {canWrite &&
+      !twoStepCsvPreview &&
+      (machine.stage === 'idle' || machine.stage === 'selected') ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-ws-card border border-line bg-canvas p-3.5">
           <div className="min-w-0 text-[length:var(--text-ws-caption)] text-subtle">
             <p className="font-medium text-ink">
@@ -680,8 +753,9 @@ export function ImportCsvDialog({
               </code>
             </p>
             <p className="mt-0.5">
-              Use platform SKUs (e.g. <span className="font-mono">SLN-…</span>) and warehouse code{' '}
-              <span className="font-mono">{defaultWarehouseCode}</span>.
+              Use product variant SKUs (e.g. <span className="font-mono">SLN-…</span>) and warehouse
+              code <span className="font-mono">{defaultWarehouseCode}</span>. Each row sets quantity
+              on hand to the number in the file.
             </p>
           </div>
           <button
@@ -695,7 +769,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'idle' ? (
+      {canWrite && machine.stage === 'idle' ? (
         <div className="flex flex-col gap-3">
           <div
             role="button"
@@ -748,7 +822,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'selected' ? (
+      {canWrite && machine.stage === 'selected' ? (
         <div className="flex flex-col gap-3">
           <FileRow
             fileName={fileName}
@@ -761,7 +835,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'uploading' ? (
+      {canWrite && machine.stage === 'uploading' ? (
         <div className="flex flex-col gap-3" aria-live="polite">
           <FileRow
             fileName={fileName}
@@ -774,7 +848,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'validating' ? (
+      {canWrite && machine.stage === 'validating' ? (
         <div className="flex flex-col gap-3" aria-live="polite">
           <FileRow fileName={fileName} caption="Validating rows before import…" progress={100} />
           <p className="text-[length:var(--text-ws-caption)] leading-5 text-caption">
@@ -783,7 +857,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'processing' ? (
+      {canWrite && machine.stage === 'processing' ? (
         <div className="flex flex-col gap-3" aria-live="polite">
           <FileRow
             fileName={fileName}
@@ -800,13 +874,13 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'errors' ? (
+      {canWrite && machine.stage === 'errors' ? (
         <div className="flex flex-col gap-3" role="alert">
           <FileRow
             fileName={fileName}
             caption={
               machine.updatedCount > 0
-                ? `Imported ${countFormat.format(machine.updatedCount)} ${machine.updatedCount === 1 ? 'row' : 'rows'} · ${countFormat.format(machine.rowErrors.length)} skipped`
+                ? `Processed ${countFormat.format(machine.updatedCount)} ${machine.updatedCount === 1 ? 'row' : 'rows'} · ${countFormat.format(machine.rowErrors.length)} skipped`
                 : 'Validation errors found · Import blocked'
             }
             tone="danger"
@@ -819,7 +893,7 @@ export function ImportCsvDialog({
             </p>
             <p className="mt-0.5 text-[length:var(--text-ws-caption)] text-danger">
               {machine.updatedCount > 0
-                ? `${countFormat.format(machine.updatedCount)} valid ${machine.updatedCount === 1 ? 'row was' : 'rows were'} imported. Fix the skipped rows below and import only those rows if needed.`
+                ? `${countFormat.format(machine.updatedCount)} valid ${machine.updatedCount === 1 ? 'row was' : 'rows were'} processed. Fix the skipped rows below and import only those rows if needed.`
                 : 'Fix these rows in your CSV file and upload again. No stock was changed.'}
             </p>
             <ul className="mt-3 flex max-h-40 flex-col gap-1.5 overflow-y-auto text-[length:var(--text-ws-caption)] text-danger">
@@ -839,7 +913,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'ready' ? (
+      {canWrite && machine.stage === 'ready' ? (
         <div className="flex flex-col gap-3" aria-live="polite">
           <FileRow
             fileName={fileName}
@@ -892,7 +966,7 @@ export function ImportCsvDialog({
         </div>
       ) : null}
 
-      {machine.stage === 'complete' ? (
+      {canWrite && machine.stage === 'complete' ? (
         <div className="flex flex-col gap-3" aria-live="polite">
           <div className="flex items-start gap-3 rounded-ws-card border border-success/30 bg-success-tint p-4">
             <span
@@ -906,15 +980,16 @@ export function ImportCsvDialog({
                 Stock import complete
               </p>
               <p className="mt-0.5 text-[length:var(--text-ws-caption)] text-subtle">
-                Updated available stock for {countFormat.format(machine.updatedCount)}{' '}
-                {machine.updatedCount === 1 ? 'product' : 'products'}.
+                {twoStepCsvPreview
+                  ? `Updated available stock for ${countFormat.format(machine.updatedCount)} ${machine.updatedCount === 1 ? 'product' : 'products'}.`
+                  : `Processed ${countFormat.format(machine.updatedCount)} ${machine.updatedCount === 1 ? 'row' : 'rows'} from your CSV file.`}
               </p>
             </div>
           </div>
         </div>
       ) : null}
 
-      {machine.stage === 'failed' ? (
+      {canWrite && machine.stage === 'failed' ? (
         <div className="flex flex-col gap-3" role="alert">
           <FileRow fileName={fileName} caption="Import did not complete" tone="danger" />
           <div className="flex items-start gap-3 rounded-ws-card border border-danger/30 bg-danger-tint p-4 text-danger">
@@ -924,6 +999,9 @@ export function ImportCsvDialog({
               <p className="mt-0.5 text-[length:var(--text-ws-caption)]">
                 {machine.failureMessage ?? 'We could not process this CSV file. Try again.'}
               </p>
+              {machine.jobId ? (
+                <p className="mt-1 font-mono text-[11px] opacity-85">Job ID: {machine.jobId}</p>
+              ) : null}
             </div>
           </div>
         </div>

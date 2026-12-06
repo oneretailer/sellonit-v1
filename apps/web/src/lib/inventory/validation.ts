@@ -12,6 +12,8 @@ export type StockAdjustmentValidation =
 
 export const QUANTITY_NUMERIC_ERROR = 'Enter a numeric quantity.';
 export const QUANTITY_MAX_ERROR = `Enter a quantity of ${MAX_ADJUSTMENT_QUANTITY.toLocaleString('en-US')} or less.`;
+/** Matches PR #21 worker 32-bit signed integer upper bound (`2_147_483_647`). */
+export const MAX_CSV_QUANTITY = 2_147_483_647;
 
 export function decreaseCapError(availableQuantity: number): string {
   return `You can't remove more than the available stock (${availableQuantity}).`;
@@ -178,9 +180,15 @@ export function buildInventoryCsvTemplate(
   return `${lines.join('\n')}\n`;
 }
 
+const EXPECTED_CSV_HEADER = ['sku', 'warehouse_code', 'quantity'] as const;
+
 /**
- * Parses and validates a supplier stock CSV (`sku,warehouse_code,quantity` or
- * 2-column `sku,quantity`). Used by the dev mock adapter and client preflight tests.
+ * Parses and validates a supplier stock CSV aligned with PR #21 live rules:
+ * - Required 3-column header: `sku,warehouse_code,quantity`
+ * - Exact 3 columns per row
+ * - Case-sensitive `ProductVariant.sku` lookup when `knownProductBySku` is supplied
+ * - Whole-number quantity `0..2_147_483_647`
+ * - Later duplicate `(sku, warehouse_code)` rows overwrite earlier rows (last-row-wins)
  */
 export function parseInventoryCsv(
   csvText: string,
@@ -202,15 +210,27 @@ export function parseInventoryCsv(
     };
   }
 
-  const firstCells = nonEmptyLines[0]!.line.split(',').map(stripCellQuotes);
-  const threeColumn = firstCells.length >= 3 && firstCells[1]?.toLowerCase() === 'warehouse_code';
-  const hasHeader =
-    firstCells[0]?.toLowerCase() === 'sku' ||
-    threeColumn ||
-    firstCells[1]?.toLowerCase().includes('quantity') ||
-    firstCells[1]?.toLowerCase().includes('stock');
+  const headerCells = nonEmptyLines[0]!.line
+    .split(',')
+    .map((cell) => stripCellQuotes(cell).toLowerCase());
+  const validHeader =
+    headerCells.length === EXPECTED_CSV_HEADER.length &&
+    EXPECTED_CSV_HEADER.every((column, index) => headerCells[index] === column);
 
-  const dataLines = hasHeader ? nonEmptyLines.slice(1) : nonEmptyLines;
+  if (!validHeader) {
+    return {
+      validRows: [],
+      errors: [
+        {
+          rowNumber: nonEmptyLines[0]!.rowNumber,
+          sku: '—',
+          message: 'The first row must be: sku,warehouse_code,quantity.',
+        },
+      ],
+    };
+  }
+
+  const dataLines = nonEmptyLines.slice(1);
   if (dataLines.length === 0) {
     return {
       validRows: [],
@@ -218,36 +238,36 @@ export function parseInventoryCsv(
     };
   }
 
-  const validRows: CsvImportRowPreview[] = [];
+  const validByKey = new Map<string, CsvImportRowPreview>();
   const errors: CsvImportRowError[] = [];
-  const seenKeys = new Set<string>();
 
   for (const { line, rowNumber } of dataLines) {
     const cells = line.split(',').map(stripCellQuotes);
+    if (cells.length !== EXPECTED_CSV_HEADER.length) {
+      errors.push({
+        rowNumber,
+        sku: cells[0] || '—',
+        message: 'Each row must contain exactly 3 columns: sku, warehouse_code, quantity.',
+      });
+      continue;
+    }
+
     const sku = cells[0] ?? '';
-    const warehouseCode = threeColumn ? (cells[1] ?? '').toUpperCase() : undefined;
-    const qtyText = threeColumn ? (cells[2] ?? '') : (cells[1] ?? '');
+    const warehouseCode = (cells[1] ?? '').toUpperCase();
+    const qtyText = cells[2] ?? '';
 
     if (!sku) {
       errors.push({ rowNumber, sku: '—', message: 'SKU is required.' });
       continue;
     }
 
-    if (threeColumn && !warehouseCode) {
+    if (!warehouseCode) {
       errors.push({ rowNumber, sku, message: 'Warehouse code is required.' });
       continue;
     }
 
-    const normalizedSku = sku.toUpperCase();
-    const dedupeKey = warehouseCode ? `${normalizedSku}::${warehouseCode}` : normalizedSku;
-    if (seenKeys.has(dedupeKey)) {
-      errors.push({ rowNumber, sku, message: 'Duplicate SKU in this CSV file.' });
-      continue;
-    }
-    seenKeys.add(dedupeKey);
-
-    if (knownProductBySku && !knownProductBySku.has(normalizedSku)) {
-      errors.push({ rowNumber, sku, message: 'No product matches this SKU.' });
+    if (knownProductBySku && !knownProductBySku.has(sku)) {
+      errors.push({ rowNumber, sku, message: 'No product variant matches this SKU.' });
       continue;
     }
 
@@ -261,23 +281,28 @@ export function parseInventoryCsv(
     }
 
     const parsedQty = Number.parseInt(qtyText, 10);
-    if (!Number.isSafeInteger(parsedQty) || parsedQty < 0 || parsedQty > MAX_ADJUSTMENT_QUANTITY) {
+    if (!Number.isSafeInteger(parsedQty) || parsedQty < 0 || parsedQty > MAX_CSV_QUANTITY) {
       errors.push({
         rowNumber,
         sku,
-        message: `Quantity must be between 0 and ${MAX_ADJUSTMENT_QUANTITY.toLocaleString('en-US')}.`,
+        message: `Quantity must be between 0 and ${MAX_CSV_QUANTITY.toLocaleString('en-US')}.`,
       });
       continue;
     }
 
-    validRows.push({
+    const dedupeKey = `${sku}::${warehouseCode}`;
+    // Preserve insertion order of latest write so later duplicate rows overwrite earlier ones.
+    if (validByKey.has(dedupeKey)) {
+      validByKey.delete(dedupeKey);
+    }
+    validByKey.set(dedupeKey, {
       rowNumber,
       sku,
-      ...(warehouseCode ? { warehouseCode } : {}),
-      productName: knownProductBySku?.get(normalizedSku),
+      warehouseCode,
+      productName: knownProductBySku?.get(sku),
       availableQuantity: parsedQty,
     });
   }
 
-  return { validRows, errors };
+  return { validRows: Array.from(validByKey.values()), errors };
 }

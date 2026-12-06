@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { SESSION_EXPIRED_STORAGE_KEY } from '@/lib/api-client';
 import { StepHeader } from '@/components/auth/StepHeader';
 import { BagMark } from '@/components/brand/BagMark';
 import { AuthCard } from '@/components/reuseable/AuthCard';
@@ -34,6 +35,8 @@ import { useAuthSession } from '@/lib/auth/AuthSessionProvider';
 export type LoginFormProps = {
   /** Pre-filled identifier from `?email=` (e.g. after the "already exists" redirect). */
   initialIdentifier?: string;
+  /** True when redirected from an expired session (`?reason=expired`). */
+  sessionExpired?: boolean;
 };
 
 /*
@@ -52,7 +55,7 @@ const loginButtonClass = 'md:h-[clamp(44px,7vh,56px)] md:rounded-xl md:text-lg m
  * fields, Remember me, Forgot password, the Log In button, and a footer link to
  * Create an account. Posts to POST /auth/login through authService.
  */
-export function LoginForm({ initialIdentifier = '' }: LoginFormProps) {
+export function LoginForm({ initialIdentifier = '', sessionExpired = false }: LoginFormProps) {
   const router = useRouter();
   const { acceptAuthenticatedUser, refreshWorkspace } = useAuthSession();
   const [identifier, setIdentifier] = useState(initialIdentifier);
@@ -60,7 +63,27 @@ export function LoginForm({ initialIdentifier = '' }: LoginFormProps) {
   const [rememberMe, setRememberMe] = useState(false);
   const [identifierError, setIdentifierError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(() => {
+    if (sessionExpired) return 'Your session has expired. Log in again to continue.';
+    if (typeof window !== 'undefined') {
+      try {
+        if (window.sessionStorage.getItem(SESSION_EXPIRED_STORAGE_KEY) === '1') {
+          return 'Your session has expired. Log in again to continue.';
+        }
+      } catch {
+        // Ignore unavailable storage.
+      }
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.removeItem(SESSION_EXPIRED_STORAGE_KEY);
+    } catch {
+      // Ignore unavailable storage.
+    }
+  }, []);
   /** Set when login reports an unverified account. Holds the identifier that was tried. */
   const [unverified, setUnverified] = useState<NormalizedIdentifier | null>(null);
   const [resendError, setResendError] = useState<string | null>(null);

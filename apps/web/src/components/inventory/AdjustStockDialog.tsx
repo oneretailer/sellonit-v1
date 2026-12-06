@@ -30,7 +30,7 @@ export function AdjustStockDialog({
   item: InventoryItem;
   returnFocusTo?: HTMLElement | null;
   onClose: () => void;
-  /** Triggered on 409 conflict so the parent list refetches authoritative stock. */
+  /** Optional callback triggered on 409 so the parent list refetches authoritative stock. */
   onRefreshConflict?: () => Promise<InventoryItem | undefined>;
 }) {
   const adjustmentLabelId = useId();
@@ -46,10 +46,13 @@ export function AdjustStockDialog({
   const [touched, setTouched] = useState(false);
   const [serverFieldError, setServerFieldError] = useState<string | null>(null);
   const [submitAlert, setSubmitAlert] = useState<string | null>(null);
-  const [conflictAvailable, setConflictAvailable] = useState<number | null>(null);
 
+  const variantId = item.variantId?.trim() ?? '';
+  const missingVariant = variantId.length === 0;
   const isSuspended = item.warehouseStatus === 'SUSPENDED' || item.inventoryStatus === 'SUSPENDED';
-  const currentAvailable = conflictAvailable ?? item.availableQuantity;
+  const locked = isSuspended || missingVariant;
+
+  const currentAvailable = item.availableQuantity;
   const validation = validateStockAdjustment(quantityText, direction, currentAvailable);
   const proposed = formatProposedChange({
     direction,
@@ -79,7 +82,7 @@ export function AdjustStockDialog({
   }
 
   function handleRadioKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (submitting || isSuspended) return;
+    if (submitting || locked) return;
     if (
       event.key === 'ArrowRight' ||
       event.key === 'ArrowDown' ||
@@ -102,6 +105,10 @@ export function AdjustStockDialog({
     setTouched(true);
     setServerFieldError(null);
     setSubmitAlert(null);
+    if (missingVariant) {
+      setSubmitAlert('Select a product variant before adjusting stock.');
+      return;
+    }
     if (!validation.valid || submitting || isSuspended) return;
 
     const controller = new AbortController();
@@ -109,11 +116,10 @@ export function AdjustStockDialog({
     const trimmedReason = reasonText.trim();
     try {
       await adjustMutation.mutateAsync({
-        productId: item.productId,
         input: {
           direction,
           quantity: validation.quantity,
-          ...(item.variantId ? { variantId: item.variantId } : {}),
+          variantId,
           ...(item.warehouseId ? { warehouseId: item.warehouseId } : {}),
           ...(trimmedReason ? { reason: trimmedReason } : {}),
         },
@@ -134,27 +140,27 @@ export function AdjustStockDialog({
           setServerFieldError(caught.fields.quantity);
           return;
         }
-        if (caught.status === 422 && caught.code !== 'INSUFFICIENT_INVENTORY') {
+        if (caught.status === 422 || caught.code === 'INSUFFICIENT_INVENTORY') {
           setServerFieldError(caught.message);
           return;
         }
-        if (caught.code === 'INSUFFICIENT_INVENTORY') {
-          setServerFieldError(caught.message);
+        if (caught.code === 'INVENTORY_UNAVAILABLE') {
+          void onRefreshConflict?.();
+          const reservedDetail =
+            typeof item.reservedQuantity === 'number'
+              ? ` (${countFormat.format(item.reservedQuantity)} reserved)`
+              : '';
+          setSubmitAlert(
+            `This decrease would take stock below the reserved quantity${reservedDetail}, or this stock row is suspended.`,
+          );
           return;
         }
-        if (caught.status === 409 && caught.code !== 'WAREHOUSE_SUSPENDED') {
-          const refreshed = await onRefreshConflict?.();
-          const updatedQty = refreshed?.availableQuantity;
-          if (typeof updatedQty === 'number') {
-            setConflictAvailable(updatedQty);
-            setSubmitAlert(
-              `Available stock changed to ${countFormat.format(updatedQty)} while you were editing. Review your adjustment and try again.`,
-            );
-          } else {
-            setSubmitAlert(
-              'Available stock changed while you were editing. Review the current stock above and try again.',
-            );
-          }
+        if (
+          caught.code === 'WAREHOUSE_SUSPENDED' ||
+          caught.code === 'INVENTORY_SUSPENDED' ||
+          caught.code === 'BUSINESS_SUSPENDED'
+        ) {
+          setSubmitAlert(presentError(caught).message);
           return;
         }
       }
@@ -193,7 +199,7 @@ export function AdjustStockDialog({
           </button>
           <button
             type="button"
-            disabled={!validation.valid || submitting || isSuspended}
+            disabled={!validation.valid || submitting || locked}
             onClick={() => void handleSubmit()}
             className={dialogPrimaryClass}
           >
@@ -218,12 +224,22 @@ export function AdjustStockDialog({
         </div>
       </div>
 
+      {missingVariant ? (
+        <p
+          role="alert"
+          className="rounded-ws-card border border-warning/30 bg-warning-tint px-4 py-3 text-[length:var(--text-ws-body)] text-warning"
+        >
+          Select a product variant before adjusting stock.
+        </p>
+      ) : null}
+
       {isSuspended ? (
         <p
           role="alert"
           className="rounded-ws-card border border-warning/30 bg-warning-tint px-4 py-3 text-[length:var(--text-ws-body)] text-warning"
         >
-          This warehouse is currently suspended. Activate the warehouse to adjust stock.
+          This warehouse or stock row is currently suspended. Activate the warehouse to adjust
+          stock.
         </p>
       ) : null}
 
@@ -278,7 +294,7 @@ export function AdjustStockDialog({
                   selected
                     ? 'border-primary bg-primary-tint'
                     : 'border-line bg-surface hover:bg-canvas',
-                  (submitting || isSuspended) && 'cursor-not-allowed opacity-70',
+                  (submitting || locked) && 'cursor-not-allowed opacity-70',
                 )}
               >
                 <input
@@ -287,7 +303,7 @@ export function AdjustStockDialog({
                   name="stock-adjustment-direction"
                   value={option.id}
                   checked={selected}
-                  disabled={submitting || isSuspended}
+                  disabled={submitting || locked}
                   tabIndex={selected ? 0 : -1}
                   onChange={() => selectDirection(option.id)}
                   className="sr-only"
@@ -318,7 +334,7 @@ export function AdjustStockDialog({
         autoComplete="off"
         placeholder="0"
         value={quantityText}
-        disabled={submitting || isSuspended}
+        disabled={submitting || locked}
         onChange={(event) => {
           setQuantityText(event.target.value);
           setServerFieldError(null);
@@ -337,7 +353,7 @@ export function AdjustStockDialog({
         maxLength={500}
         placeholder="e.g. Warehouse restock or damaged unit count"
         value={reasonText}
-        disabled={submitting || isSuspended}
+        disabled={submitting || locked}
         onChange={(event) => {
           setReasonText(event.target.value);
           setSubmitAlert(null);

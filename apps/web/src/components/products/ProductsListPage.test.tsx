@@ -12,7 +12,9 @@ import {
 } from '@/lib/products/productsApi';
 import { SAMPLE_PRODUCTS } from '@/lib/products/devMockProducts';
 import { ApiError, ENDPOINT_NOT_IMPLEMENTED_CODE, NetworkError } from '@/lib/api-client';
+import { warehousesApi } from '@/lib/inventory/warehousesApi';
 import type { Paginated, Product, ProductSummary } from '@/lib/products/types';
+import type { SupplierProfileStatus } from '@/lib/supplier/supplierProfileApi';
 
 vi.mock('next/navigation', async () => (await import('./testState')).navigationMockFactory());
 vi.mock('@/lib/business/BusinessProvider', async () =>
@@ -331,5 +333,76 @@ describe('products list (PR #18 strict live contract)', () => {
     await userEventSession.click(menus[0]!);
     await userEventSession.click(screen.getByRole('menuitem', { name: 'Publish' }));
     expect(await screen.findByText('A default warehouse is required to publish')).toBeTruthy();
+  });
+
+  it('disables Publish pre-flight with a clear reason when supplier is unapproved, default warehouse is missing, or variant lacks SKU/price', async () => {
+    const userEventSession = userEvent.setup();
+    const publishSpy = vi.spyOn(productsApi, 'publish');
+
+    // 1. Supplier profile not approved -> Publish disabled with approval reason.
+    let profileStatus: SupplierProfileStatus = 'PENDING_REVIEW';
+    vi.stubGlobal('fetch', (url: string) => {
+      if (String(url).includes('/profile')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ data: { businessId: 'biz-1', status: profileStatus } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${String(url)}`));
+    });
+    vi.spyOn(warehousesApi, 'list').mockResolvedValue([
+      {
+        id: 'wh-main-1',
+        businessId: 'biz-1',
+        name: 'MAIN',
+        code: 'MAIN',
+        address: null,
+        state: 'Lagos',
+        isDefault: true,
+        status: 'ACTIVE',
+        statusReason: null,
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+    vi.spyOn(productsApi, 'list').mockResolvedValue(
+      page([product({ id: 'draft-1', name: 'Draft Tee', status: 'draft', stockQuantity: null })]),
+    );
+    const unapprovedView = renderProducts(<ProductsListPage />);
+    const firstMenus = await screen.findAllByRole('button', { name: 'More actions for Draft Tee' });
+    await userEventSession.click(firstMenus[0]!);
+    await waitFor(() =>
+      expect(screen.getByText('Supplier profile must be approved before publishing.')).toBeTruthy(),
+    );
+    expect(screen.getByRole('menuitem', { name: 'Publish' }).hasAttribute('disabled')).toBe(true);
+    expect(publishSpy).not.toHaveBeenCalled();
+    unapprovedView.unmount();
+
+    // 2. Approved supplier, active MAIN warehouse, but product has ₦0 price -> disabled with variant price/SKU reason.
+    profileStatus = 'APPROVED';
+    vi.spyOn(productsApi, 'list').mockResolvedValue(
+      page([
+        product({
+          id: 'draft-zero',
+          name: 'Unpriced Draft',
+          sku: 'SLN-001',
+          wholesalePrice: 0,
+          status: 'draft',
+          stockQuantity: null,
+        }),
+      ]),
+    );
+    renderProducts(<ProductsListPage />);
+    const zeroMenus = await screen.findAllByRole('button', {
+      name: 'More actions for Unpriced Draft',
+    });
+    await userEventSession.click(zeroMenus[0]!);
+    expect(screen.getByRole('menuitem', { name: 'Publish' }).hasAttribute('disabled')).toBe(true);
+    expect(
+      screen.getByText('Add a variant SKU and price above ₦0 before publishing.'),
+    ).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 });

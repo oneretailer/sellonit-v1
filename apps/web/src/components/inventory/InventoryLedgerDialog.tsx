@@ -30,10 +30,11 @@ export function InventoryLedgerDialog({
   const { activeBusiness } = useBusiness();
   const businessId = activeBusiness?.id ?? null;
   const variantId = item.variantId ?? '';
+  const warehouseId = item.warehouseId;
 
   const ledgerQuery = useQuery({
-    queryKey: inventoryKeys.ledger(businessId, variantId),
-    queryFn: ({ signal }) => inventoryApi.getLedger(variantId, signal),
+    queryKey: inventoryKeys.ledger(businessId, variantId, warehouseId),
+    queryFn: ({ signal }) => inventoryApi.getLedger(variantId, warehouseId, signal),
     enabled: open && businessId !== null && Boolean(variantId),
   });
 

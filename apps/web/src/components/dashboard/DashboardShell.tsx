@@ -236,7 +236,6 @@ function ProfileMenu() {
       await signOut();
       window.location.assign(AUTH_ROUTE.login);
     } catch (caught) {
-      // TODO(BE-001): POST /auth/logout is not yet mounted in apps/api; explain clearly without faking sign-out.
       setError(
         isEndpointNotImplemented(caught)
           ? 'Sign-out is not available on the server yet.'

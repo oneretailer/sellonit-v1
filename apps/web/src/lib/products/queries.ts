@@ -124,7 +124,7 @@ export function usePublishProduct() {
       const previous = queryClient.getQueriesData<Paginated<Product>>({
         queryKey: productKeys.all(businessId),
       });
-      const nextStatus = publish ? 'published' : 'draft';
+      const nextStatus = publish ? 'published' : 'unpublished';
       for (const [key, data] of previous) {
         if (!data?.data) continue;
         queryClient.setQueryData<Paginated<Product>>(key, {

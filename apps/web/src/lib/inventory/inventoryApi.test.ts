@@ -6,6 +6,7 @@ import { ENDPOINT_NOT_IMPLEMENTED_CODE } from '@/lib/api-client';
 import { ACTIVE_BUSINESS_HEADER, setActiveBusinessId } from '@/lib/business/activeBusiness';
 import { productKeys } from '@/lib/products/queries';
 import {
+  CSV_IMPORT_TIMEOUT_CODE,
   computeSummaryFromItems,
   inventoryApi,
   normalizeInventoryItem,
@@ -106,7 +107,7 @@ describe('inventoryApi contract & cache invalidation (PR #20 & PR #21)', () => {
     });
   });
 
-  it('lists and filters live WorkspaceInventoryStock rows, adjusts stock via POST /supplier/inventory/adjustments, and fetches ledger', async () => {
+  it('lists and filters live WorkspaceInventoryStock rows, returns WorkspaceInventoryStockCounts from adjustStock, and forwards warehouseId to getLedger', async () => {
     const calls: { url: string; method: string; headers: Headers; body: unknown }[] = [];
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -131,7 +132,7 @@ describe('inventoryApi contract & cache invalidation (PR #20 & PR #21)', () => {
         );
       }
 
-      if (String(url).endsWith('/ledger')) {
+      if (String(url).includes('/ledger')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -235,8 +236,19 @@ describe('inventoryApi contract & cache invalidation (PR #20 & PR #21)', () => {
     const summary = await inventoryApi.summary('wh-main-1');
     expect(summary).toEqual({ total: 2, low: 1, out: 0, inStock: 1 });
 
-    const updated = await inventoryApi.adjustStock(
-      'prod-1',
+    // Missing variantId rejects locally without hitting the network.
+    await expect(
+      inventoryApi.adjustStock({
+        direction: 'increase',
+        quantity: 5,
+        variantId: '   ',
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+
+    const counts = await inventoryApi.adjustStock(
       {
         direction: 'increase',
         quantity: 12,
@@ -256,15 +268,20 @@ describe('inventoryApi contract & cache invalidation (PR #20 & PR #21)', () => {
       delta: 12,
       reason: 'Factory restock',
     });
-    expect(updated.availableQuantity).toBe(15);
-    expect(updated.reservedQuantity).toBe(0);
+    expect(counts).toEqual({
+      id: 'stock-1',
+      status: 'ACTIVE',
+      quantityOnHand: 15,
+      quantityReserved: 0,
+      availableQuantity: 15,
+    });
 
-    const ledger = await inventoryApi.getLedger('var-1');
-    expect(calls[3]?.url).toBe('/api/v1/supplier/inventory/var-1/ledger');
+    const ledger = await inventoryApi.getLedger('var-1', 'wh-main-1');
+    expect(calls[3]?.url).toBe('/api/v1/supplier/inventory/var-1/ledger?warehouseId=wh-main-1');
     expect(ledger.variant.id).toBe('var-1');
   });
 
-  it('polls GET /supplier/inventory/imports/:jobId until terminal status', async () => {
+  it('polls GET /supplier/inventory/imports/:jobId until terminal status and enforces timeoutMs + AbortSignal', async () => {
     const statuses = [
       {
         jobId: 'job-1',
@@ -309,6 +326,59 @@ describe('inventoryApi contract & cache invalidation (PR #20 & PR #21)', () => {
     expect(seen).toEqual(['PROCESSING', 'COMPLETED_WITH_ERRORS']);
     expect(finalStatus.successfulRows).toBe(1);
     expect(finalStatus.errors).toHaveLength(1);
+
+    // Stuck QUEUED/PROCESSING job times out cleanly with IMPORT_POLL_TIMEOUT.
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              jobId: 'job-stuck',
+              status: 'QUEUED',
+              fileName: 'stuck.csv',
+              totalRows: 10,
+              processedRows: 0,
+              successfulRows: 0,
+              errorRows: 0,
+              failureMessage: null,
+              errors: [],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+    await expect(
+      inventoryApi.pollCsvImportJob('job-stuck', { intervalMs: 5, timeoutMs: 15 }),
+    ).rejects.toMatchObject({
+      status: 408,
+      code: CSV_IMPORT_TIMEOUT_CODE,
+    });
+
+    // Aborted signal stops polling immediately.
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      inventoryApi.pollCsvImportJob('job-stuck', { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('rejects validateCsvImport and confirmCsvImport in live mode without calling /import/validate or JSON POST /import', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const csvFile = new File(['sku,warehouse_code,quantity\nSLN-1,MAIN,5\n'], 'stock.csv', {
+      type: 'text/csv',
+    });
+    await expect(inventoryApi.validateCsvImport(csvFile)).rejects.toThrow(
+      /not supported in live mode — use uploadCsvImport/i,
+    );
+    await expect(
+      inventoryApi.confirmCsvImport({
+        rows: [{ rowNumber: 2, sku: 'SLN-1', warehouseCode: 'MAIN', availableQuantity: 5 }],
+      }),
+    ).rejects.toThrow(/not supported in live mode — use uploadCsvImport/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('surfaces ENDPOINT_NOT_IMPLEMENTED when /supplier/inventory is unmounted on Express', async () => {

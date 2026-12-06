@@ -3,14 +3,20 @@
  *
  * Synced with PR #20 & PR #21 (`apps/api/src/http/routes/supplier.routes.ts` &
  * `docs/openapi.yaml`, relative to `/api/v1`, scoped via `X-Business-Id`):
- *   GET  /supplier/inventory                   ?warehouseId
- *   POST /supplier/inventory/adjustments       { businessId?, warehouseId?, variantId, delta, reason }
- *   GET  /supplier/inventory/:variantId/ledger
+ *   GET  /supplier/inventory                   ?warehouseId  (returns unpaginated WorkspaceInventoryStock[]; filtering & pagination are client-side until a paginated/summary endpoint exists)
+ *   POST /supplier/inventory/adjustments       { businessId?, warehouseId?, variantId, delta, reason } -> { data: WorkspaceInventoryStockCounts }
+ *   GET  /supplier/inventory/:variantId/ledger ?warehouseId
  *   POST /supplier/inventory/import            (multipart `file`, header `sku,warehouse_code,quantity` -> 202 job)
  *   GET  /supplier/inventory/imports/:jobId    (job polling -> QUEUED | PROCESSING | COMPLETED | COMPLETED_WITH_ERRORS | FAILED)
  */
 import { newIdempotencyKey } from '@/lib/api';
-import { API_BASE_PATH, ApiError, ENDPOINT_NOT_IMPLEMENTED_CODE, apiFetch } from '@/lib/api-client';
+import {
+  API_BASE_PATH,
+  ApiError,
+  ENDPOINT_NOT_IMPLEMENTED_CODE,
+  apiFetch,
+  notifySessionExpired,
+} from '@/lib/api-client';
 import { ACTIVE_BUSINESS_HEADER, getActiveBusinessId } from '@/lib/business/activeBusiness';
 import { devMockInventory, isDevInventoryMockEnabled } from './devMockInventory';
 import { resolveInventoryStockStatus } from './stock';
@@ -33,7 +39,12 @@ import type {
   WarehouseStatus,
   WorkspaceInventoryLedger,
   WorkspaceInventoryStock,
+  WorkspaceInventoryStockCounts,
 } from './types';
+
+export const CSV_IMPORT_POLL_TIMEOUT_MS = 120_000;
+export const CSV_IMPORT_POLL_INTERVAL_MS = 750;
+export const CSV_IMPORT_TIMEOUT_CODE = 'IMPORT_POLL_TIMEOUT';
 
 export const LIVE_INVENTORY_CAPABILITIES: InventoryCapabilities = {
   twoStepCsvPreview: false,
@@ -71,7 +82,7 @@ type RawInventorySummary = {
 
 const TERMINAL_IMPORT_STATUSES = new Set(['COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED']);
 
-function listQueryString(warehouseId?: string): string {
+function warehouseQueryString(warehouseId?: string): string {
   const search = new URLSearchParams();
   if (warehouseId?.trim()) {
     search.set('warehouseId', warehouseId.trim());
@@ -251,32 +262,39 @@ export const inventoryApi = {
     return isDevInventoryMockEnabled() ? MOCK_INVENTORY_CAPABILITIES : LIVE_INVENTORY_CAPABILITIES;
   },
 
+  /**
+   * Lists supplier stock rows (`GET /supplier/inventory?warehouseId=`).
+   * Note: the backend currently returns all rows in `{ data: WorkspaceInventoryStock[] }`
+   * without server-side pagination or a `/supplier/inventory/summary` endpoint, so
+   * search, status tab filtering, and pagination run client-side here.
+   */
   async list(params: InventoryListParams, signal?: AbortSignal): Promise<Paginated<InventoryItem>> {
     if (isDevInventoryMockEnabled()) {
       return devMockInventory.list(getActiveBusinessId(), params);
     }
-    const response = await apiFetch<{
-      data: RawInventoryItem[];
-      meta?: Paginated<InventoryItem>['meta'];
-    }>(`/supplier/inventory${listQueryString(params.warehouseId)}`, {
-      method: 'GET',
-      signal,
-    });
+    const response = await apiFetch<{ data: RawInventoryItem[] }>(
+      `/supplier/inventory${warehouseQueryString(params.warehouseId)}`,
+      {
+        method: 'GET',
+        signal,
+      },
+    );
     const normalized = Array.isArray(response.data)
       ? response.data.map(normalizeInventoryItem)
       : [];
-    if (response.meta) {
-      return { data: normalized, meta: response.meta };
-    }
     return filterAndPaginateItems(normalized, params);
   },
 
+  /**
+   * Computes stock status counts from `GET /supplier/inventory?warehouseId=`
+   * (no backend `/supplier/inventory/summary` endpoint is mounted).
+   */
   async summary(warehouseId?: string, signal?: AbortSignal): Promise<InventorySummary> {
     if (isDevInventoryMockEnabled()) {
       return devMockInventory.summary(getActiveBusinessId(), warehouseId);
     }
     const response = await apiFetch<{ data: RawInventoryItem[] | RawInventorySummary }>(
-      `/supplier/inventory${listQueryString(warehouseId)}`,
+      `/supplier/inventory${warehouseQueryString(warehouseId)}`,
       {
         method: 'GET',
         signal,
@@ -289,17 +307,22 @@ export const inventoryApi = {
   },
 
   /**
-   * Sends a signed `delta` adjustment to `POST /supplier/inventory/adjustments`
-   * (`PR #20`), writing stock and its append-only `InventoryLedger` entry atomically.
+   * Sends a signed `delta` adjustment to `POST /supplier/inventory/adjustments`.
+   * Returns `WorkspaceInventoryStockCounts` ONLY (`id`, `status`, `quantityOnHand`,
+   * `quantityReserved`, `availableQuantity`) — callers MUST invalidate/refetch the
+   * inventory list rather than rendering this return value as a full row.
    */
   async adjustStock(
-    productId: string,
     input: StockAdjustmentInput,
     options: { signal?: AbortSignal; idempotencyKey?: string } = {},
-  ): Promise<InventoryItem> {
+  ): Promise<WorkspaceInventoryStockCounts> {
+    const variantId = input.variantId.trim();
+    if (!variantId) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'A product variant is required to adjust stock.');
+    }
     const businessId = getActiveBusinessId();
     if (isDevInventoryMockEnabled()) {
-      return devMockInventory.adjustStock(businessId, productId, input);
+      return devMockInventory.adjustStock(businessId, { ...input, variantId });
     }
     const delta = input.direction === 'increase' ? input.quantity : -input.quantity;
     const reason =
@@ -308,24 +331,38 @@ export const inventoryApi = {
     const payload = {
       ...(businessId ? { businessId } : {}),
       ...(input.warehouseId ? { warehouseId: input.warehouseId } : {}),
-      variantId: input.variantId ?? productId,
+      variantId,
       delta,
       reason,
     };
-    const response = await apiFetch<{ data: RawInventoryItem }>('/supplier/inventory/adjustments', {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': options.idempotencyKey ?? newIdempotencyKey(),
+    const response = await apiFetch<{ data: WorkspaceInventoryStockCounts }>(
+      '/supplier/inventory/adjustments',
+      {
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': options.idempotencyKey ?? newIdempotencyKey(),
+        },
+        body: JSON.stringify(payload),
+        signal: options.signal,
       },
-      body: JSON.stringify(payload),
-      signal: options.signal,
-    });
-    return normalizeInventoryItem(response.data);
+    );
+    return response.data;
   },
 
-  async getLedger(variantId: string, signal?: AbortSignal): Promise<WorkspaceInventoryLedger> {
+  /**
+   * Fetches append-only ledger history for a variant (`GET /supplier/inventory/:variantId/ledger`).
+   * Passes `?warehouseId=` through so multi-warehouse callers scope to the selected warehouse.
+   */
+  async getLedger(
+    variantId: string,
+    warehouseId?: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceInventoryLedger> {
+    if (isDevInventoryMockEnabled()) {
+      return devMockInventory.getLedger(getActiveBusinessId(), variantId, warehouseId);
+    }
     const response = await apiFetch<{ data: WorkspaceInventoryLedger }>(
-      `/supplier/inventory/${encodeURIComponent(variantId)}/ledger`,
+      `/supplier/inventory/${encodeURIComponent(variantId)}/ledger${warehouseQueryString(warehouseId)}`,
       {
         method: 'GET',
         signal,
@@ -383,6 +420,9 @@ export const inventoryApi = {
           }
           return;
         }
+        if (xhr.status === 401) {
+          notifySessionExpired();
+        }
         reject(parseXhrError(xhr, 'Could not start this CSV import. Please try again.'));
       };
       xhr.onerror = (): void => {
@@ -411,114 +451,69 @@ export const inventoryApi = {
     return response.data;
   },
 
+  /**
+   * Polls `GET /supplier/inventory/imports/:jobId` until a terminal status or
+   * `timeoutMs` (default 120s) expires.
+   */
   async pollCsvImportJob(
     jobId: string,
     options: PollCsvImportOptions = {},
   ): Promise<InventoryImportJobStatus> {
-    const intervalMs = options.intervalMs ?? 750;
+    const intervalMs = options.intervalMs ?? CSV_IMPORT_POLL_INTERVAL_MS;
+    const timeoutMs = options.timeoutMs ?? CSV_IMPORT_POLL_TIMEOUT_MS;
+    const deadline = Date.now() + timeoutMs;
+
     while (true) {
+      if (options.signal?.aborted) {
+        throw new DOMException('Import polling cancelled', 'AbortError');
+      }
       const status = await inventoryApi.getCsvImportStatus(jobId, options.signal);
       options.onUpdate?.(status);
       if (TERMINAL_IMPORT_STATUSES.has(status.status)) {
         return status;
       }
-      await sleep(intervalMs, options.signal);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new ApiError(
+          408,
+          CSV_IMPORT_TIMEOUT_CODE,
+          'Import timed out — check the job status and try again.',
+        );
+      }
+      await sleep(Math.min(intervalMs, remaining), options.signal);
     }
   },
 
   /**
-   * Dev-mock two-step CSV validation (`NEXT_PUBLIC_DEV_MOCK_INVENTORY=1`).
+   * Dev-mock ONLY (`NEXT_PUBLIC_DEV_MOCK_INVENTORY=1`) two-step CSV validation.
+   * Throws explicitly if called in live mode — live imports use `uploadCsvImport` + `pollCsvImportJob`.
    */
   validateCsvImport(
     file: File,
     options: ValidateCsvOptions = {},
   ): Promise<CsvImportValidationResult> {
-    const businessId = getActiveBusinessId();
-    if (isDevInventoryMockEnabled()) {
-      return devMockInventory.validateCsvImport(businessId, file, options);
+    if (!isDevInventoryMockEnabled()) {
+      return Promise.reject(
+        new Error('validateCsvImport is not supported in live mode — use uploadCsvImport.'),
+      );
     }
-    return new Promise<CsvImportValidationResult>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_PATH}/supplier/inventory/import/validate`);
-      xhr.withCredentials = true;
-      if (businessId) xhr.setRequestHeader(ACTIVE_BUSINESS_HEADER, businessId);
-
-      const onAbort = (): void => xhr.abort();
-      options.signal?.addEventListener('abort', onAbort);
-      const cleanup = (): void => options.signal?.removeEventListener('abort', onAbort);
-
-      xhr.upload.onprogress = (event): void => {
-        if (event.lengthComputable) {
-          options.onProgress?.(Math.round((event.loaded / event.total) * 100));
-        }
-      };
-      xhr.upload.onload = (): void => {
-        options.onProgress?.(100);
-        options.onValidating?.();
-      };
-      xhr.onload = (): void => {
-        cleanup();
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            const body = JSON.parse(xhr.responseText) as { data?: CsvImportValidationResult };
-            resolve({
-              importId: body.data?.importId,
-              validRows: Array.isArray(body.data?.validRows) ? body.data.validRows : [],
-              errors: Array.isArray(body.data?.errors) ? body.data.errors : [],
-            });
-          } catch {
-            reject(
-              new ApiError(
-                xhr.status,
-                null,
-                'We received an unexpected CSV validation response. Please try again.',
-              ),
-            );
-          }
-          return;
-        }
-        reject(parseXhrError(xhr, 'Could not validate this CSV file. Please try again.'));
-      };
-      xhr.onerror = (): void => {
-        cleanup();
-        reject(new ApiError(0, null, 'Network request failed'));
-      };
-      xhr.onabort = (): void => {
-        cleanup();
-        reject(new DOMException('Upload cancelled', 'AbortError'));
-      };
-
-      const form = new FormData();
-      form.append('file', file);
-      xhr.send(form);
-    });
+    return devMockInventory.validateCsvImport(getActiveBusinessId(), file, options);
   },
 
   /**
-   * Dev-mock two-step CSV confirmation (`NEXT_PUBLIC_DEV_MOCK_INVENTORY=1`).
+   * Dev-mock ONLY (`NEXT_PUBLIC_DEV_MOCK_INVENTORY=1`) two-step CSV confirmation.
+   * Throws explicitly if called in live mode — live imports use `uploadCsvImport` + `pollCsvImportJob`.
    */
-  async confirmCsvImport(
+  confirmCsvImport(
     input: CsvImportConfirmInput,
-    options: { signal?: AbortSignal; idempotencyKey?: string } = {},
+    _options: { signal?: AbortSignal; idempotencyKey?: string } = {},
   ): Promise<CsvImportResult> {
-    const businessId = getActiveBusinessId();
-    if (isDevInventoryMockEnabled()) {
-      return devMockInventory.confirmCsvImport(businessId, input);
+    if (!isDevInventoryMockEnabled()) {
+      return Promise.reject(
+        new Error('confirmCsvImport is not supported in live mode — use uploadCsvImport.'),
+      );
     }
-    const payload = {
-      ...(businessId ? { businessId } : {}),
-      ...(input.importId ? { importId: input.importId } : {}),
-      rows: input.rows,
-    };
-    const response = await apiFetch<{ data: CsvImportResult }>('/supplier/inventory/import', {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': options.idempotencyKey ?? newIdempotencyKey(),
-      },
-      body: JSON.stringify(payload),
-      signal: options.signal,
-    });
-    return response.data;
+    return devMockInventory.confirmCsvImport(getActiveBusinessId(), input);
   },
 };
 

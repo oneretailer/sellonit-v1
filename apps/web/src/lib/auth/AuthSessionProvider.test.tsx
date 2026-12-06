@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ApiError } from '@/lib/api-client';
+import { ApiError, notifySessionExpired, SESSION_EXPIRED_STORAGE_KEY } from '@/lib/api-client';
 import {
   AuthSessionProvider,
   useAuthSession,
@@ -176,5 +176,23 @@ describe('shared auth session', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'authenticated' })).toBeTruthy());
+  });
+
+  it('transitions an authenticated session to unauthenticated and redirects to login when a protected API call returns 401', async () => {
+    const initialSession: InitialAuthSession = { status: 'authenticated', user: validUser };
+    render(
+      <TestApp initialSession={initialSession}>
+        <RequireAuthenticatedSession>
+          <p>Protected onboarding content</p>
+        </RequireAuthenticatedSession>
+      </TestApp>,
+    );
+    expect(await screen.findByText('Protected onboarding content')).toBeTruthy();
+
+    notifySessionExpired();
+
+    await waitFor(() => expect(mocks.router.replace).toHaveBeenCalledWith('/auth/login'));
+    expect(sessionStorage.getItem(SESSION_EXPIRED_STORAGE_KEY)).toBe('1');
+    expect(sessionStorage.getItem('sellonit.auth.session-hint')).toBeNull();
   });
 });

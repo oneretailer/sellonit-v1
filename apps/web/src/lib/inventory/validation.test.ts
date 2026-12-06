@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ADJUSTMENT_QUANTITY } from './constants';
 import {
+  MAX_CSV_QUANTITY,
   QUANTITY_MAX_ERROR,
   QUANTITY_NUMERIC_ERROR,
   buildInventoryCsvTemplate,
@@ -151,37 +152,55 @@ describe('parseInventoryCsv', () => {
     ['SF-CT-001', 'Classic cotton tee'],
   ]);
 
-  it('parses valid CSV rows with a header', () => {
-    const csv = 'sku,quantity\nSF-LS-014,25\nSF-CT-001,0\n';
-    expect(parseInventoryCsv(csv, known)).toEqual({
-      validRows: [
-        { rowNumber: 2, sku: 'SF-LS-014', productName: 'Linen shirt', availableQuantity: 25 },
+  it('requires the PR #21 3-column header sku,warehouse_code,quantity', () => {
+    expect(parseInventoryCsv('sku,quantity\nSF-LS-014,25\n', known)).toEqual({
+      validRows: [],
+      errors: [
         {
-          rowNumber: 3,
-          sku: 'SF-CT-001',
-          productName: 'Classic cotton tee',
-          availableQuantity: 0,
+          rowNumber: 1,
+          sku: '—',
+          message: 'The first row must be: sku,warehouse_code,quantity.',
         },
       ],
-      errors: [],
     });
   });
 
-  it('flags unknown SKUs, duplicate SKUs, and invalid quantities', () => {
+  it('matches SKUs case-sensitively, allows up to 2,147,483,647, and lets later duplicate rows overwrite earlier ones', () => {
     const csv = [
-      'sku,available_quantity',
-      'SF-LS-014,10',
-      'SF-LS-014,20',
-      'SF-UNKNOWN,5',
-      'SF-CT-001,abc',
+      'sku,warehouse_code,quantity',
+      'SF-LS-014,MAIN,10',
+      'SF-LS-014,MAIN,20',
+      'sf-ls-014,MAIN,5',
+      `SF-CT-001,MAIN,${MAX_CSV_QUANTITY}`,
+      `SF-CT-001,ABJ,${MAX_CSV_QUANTITY + 1}`,
+      'SF-CT-001,LAG,abc',
     ].join('\n');
     const result = parseInventoryCsv(csv, known);
-    expect(result.validRows).toHaveLength(1);
-    expect(result.errors).toEqual([
-      { rowNumber: 3, sku: 'SF-LS-014', message: 'Duplicate SKU in this CSV file.' },
-      { rowNumber: 4, sku: 'SF-UNKNOWN', message: 'No product matches this SKU.' },
+    expect(result.validRows).toEqual([
+      {
+        rowNumber: 3,
+        sku: 'SF-LS-014',
+        warehouseCode: 'MAIN',
+        productName: 'Linen shirt',
+        availableQuantity: 20,
+      },
       {
         rowNumber: 5,
+        sku: 'SF-CT-001',
+        warehouseCode: 'MAIN',
+        productName: 'Classic cotton tee',
+        availableQuantity: MAX_CSV_QUANTITY,
+      },
+    ]);
+    expect(result.errors).toEqual([
+      { rowNumber: 4, sku: 'sf-ls-014', message: 'No product variant matches this SKU.' },
+      {
+        rowNumber: 6,
+        sku: 'SF-CT-001',
+        message: 'Quantity must be between 0 and 2,147,483,647.',
+      },
+      {
+        rowNumber: 7,
         sku: 'SF-CT-001',
         message: 'Quantity must be a whole number (0 or greater).',
       },

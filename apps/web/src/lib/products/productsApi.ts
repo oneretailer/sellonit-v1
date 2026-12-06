@@ -19,7 +19,13 @@
  *   POST   /supplier/uploads/product-images
  *   DELETE /supplier/uploads/product-images/:id
  */
-import { API_BASE_PATH, ApiError, ENDPOINT_NOT_IMPLEMENTED_CODE, apiFetch } from '@/lib/api-client';
+import {
+  API_BASE_PATH,
+  ApiError,
+  ENDPOINT_NOT_IMPLEMENTED_CODE,
+  apiFetch,
+  notifySessionExpired,
+} from '@/lib/api-client';
 import { ACTIVE_BUSINESS_HEADER, getActiveBusinessId } from '@/lib/business/activeBusiness';
 import { devMockProducts, isDevProductsMockEnabled } from './devMockProducts';
 import type {
@@ -29,7 +35,6 @@ import type {
   Product,
   ProductCapabilities,
   ProductCategory,
-  ProductImage,
   ProductInput,
   ProductListParams,
   ProductStatus,
@@ -65,21 +70,7 @@ export const FULL_CATALOGUE_CAPABILITIES: ProductCapabilities = {
   remove: true,
 };
 
-type RawProductPayload = Partial<WorkspaceProductDto> & {
-  id: string;
-  name: string;
-  description?: string;
-  category?: string;
-  sku?: string;
-  supplierSku?: string | null;
-  wholesalePrice?: number;
-  stockQuantity?: number | null;
-  status: string;
-  images?: ProductImage[];
-  createdAt: string;
-  updatedAt: string;
-  lowStock?: boolean;
-};
+type RawProductPayload = WorkspaceProductDto;
 
 function withBusinessQuery(search: URLSearchParams): string {
   const businessId = getActiveBusinessId();
@@ -124,22 +115,14 @@ function normalizePricingRule(
 
 function normalizeProduct(raw: RawProductPayload): Product {
   const variant = raw.defaultVariant;
-  const sku = typeof variant?.sku === 'string' ? variant.sku : (raw.sku ?? '');
+  const sku = typeof variant?.sku === 'string' ? variant.sku : '';
   const supplierSku =
     variant !== undefined
       ? typeof variant.supplierSku === 'string'
         ? variant.supplierSku
         : null
-      : raw.supplierSku !== undefined
-        ? raw.supplierSku
-        : undefined;
-  const wholesalePrice =
-    typeof variant?.basePriceKobo === 'number'
-      ? variant.basePriceKobo
-      : typeof raw.wholesalePrice === 'number'
-        ? raw.wholesalePrice
-        : 0;
-  const stockQuantity = typeof raw.stockQuantity === 'number' ? raw.stockQuantity : null;
+      : undefined;
+  const wholesalePrice = typeof variant?.basePriceKobo === 'number' ? variant.basePriceKobo : 0;
   const pricingRule = normalizePricingRule(raw.pricingRule);
 
   return {
@@ -151,14 +134,13 @@ function normalizeProduct(raw: RawProductPayload): Product {
     sku,
     ...(supplierSku !== undefined ? { supplierSku } : {}),
     wholesalePrice,
-    stockQuantity,
+    stockQuantity: null,
     status: normalizeProductStatus(raw.status),
     ...(pricingRule ? { pricingRule } : {}),
     ...(raw.publishedAt !== undefined ? { publishedAt: raw.publishedAt } : {}),
-    images: Array.isArray(raw.images) ? raw.images : [],
+    images: [],
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
-    ...(raw.lowStock !== undefined ? { lowStock: raw.lowStock } : {}),
   };
 }
 
@@ -269,8 +251,7 @@ export const productsApi = {
 
   /**
    * `PUT /supplier/products/:id/pricing-rule` (`pricing:set` permission).
-   * Note: Backend PR #18 has a known `BigInt` JSON serialization bug when
-   * `maxMarkupKobo` is non-null (`apps/api/src/modules/supplier-products/product.response.ts`).
+   * `product.response.ts` serializes `maxMarkupKobo` and `basePriceKobo` as JSON numbers.
    */
   updatePricingRule(
     id: string,
@@ -402,6 +383,9 @@ export const productsApi = {
             code = ENDPOINT_NOT_IMPLEMENTED_CODE;
             message = 'Product image uploads are not available on the server yet.';
           }
+        }
+        if (xhr.status === 401) {
+          notifySessionExpired();
         }
         reject(new ApiError(xhr.status, code, message));
       };

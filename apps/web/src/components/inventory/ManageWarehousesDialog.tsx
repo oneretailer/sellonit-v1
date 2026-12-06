@@ -23,6 +23,14 @@ import {
 } from '@/lib/inventory/validation';
 import { presentError } from '@/lib/workspace/errors';
 
+/**
+ * Every seeded supplier plan (`ENTERPRISE`, `ENTERPRISE_PLUS`) currently caps
+ * `Plan.maxWarehouses` at `1`, and every business already has an active `MAIN`
+ * default warehouse. Disable creating a second active warehouse upfront with a
+ * clear plan-limit explanation until multi-warehouse plans are exposed.
+ */
+const MAX_ACTIVE_WAREHOUSES_PER_PLAN = 1;
+
 const EMPTY_FORM: WarehouseFormValues = {
   name: '',
   code: '',
@@ -46,7 +54,7 @@ export function ManageWarehousesDialog({
   onClose: () => void;
 }) {
   const { can } = useBusiness();
-  const canWrite = can('inventory:write');
+  const canWrite = can('product:write');
   const notify = useToast();
 
   const warehousesQuery = useWarehouses();
@@ -63,9 +71,17 @@ export function ManageWarehousesDialog({
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
 
   const warehouses = warehousesQuery.data ?? [];
+  const activeWarehouses = warehouses.filter((warehouse) => warehouse.status === 'ACTIVE');
+  const atPlanLimit = activeWarehouses.length >= MAX_ACTIVE_WAREHOUSES_PER_PLAN;
+  const activeDefaultCode =
+    activeWarehouses.find((warehouse) => warehouse.isDefault)?.code ??
+    activeWarehouses[0]?.code ??
+    'MAIN';
+  const planLimitReason = `Your plan allows ${MAX_ACTIVE_WAREHOUSES_PER_PLAN} active warehouse — ${activeDefaultCode} already exists.`;
   const saving = createMutation.isPending || updateMutation.isPending;
 
   function openCreate() {
+    if (atPlanLimit) return;
     setEditingWarehouse(null);
     setValues(EMPTY_FORM);
     setErrors({});
@@ -199,7 +215,13 @@ export function ManageWarehousesDialog({
               Done
             </button>
             {canWrite ? (
-              <button type="button" onClick={openCreate} className={dialogPrimaryClass}>
+              <button
+                type="button"
+                disabled={atPlanLimit || warehousesQuery.isPending}
+                title={atPlanLimit ? planLimitReason : undefined}
+                onClick={openCreate}
+                className={dialogPrimaryClass}
+              >
                 <DashboardIcon name="plus" className="size-4" />
                 Add warehouse
               </button>
@@ -237,6 +259,12 @@ export function ManageWarehousesDialog({
         </p>
       ) : null}
 
+      {mode === 'list' && canWrite && atPlanLimit && !warehousesQuery.isPending ? (
+        <p className="rounded-ws-card border border-line bg-canvas px-4 py-3 text-[length:var(--text-ws-caption)] text-subtle">
+          {planLimitReason}
+        </p>
+      ) : null}
+
       {mode === 'list' ? (
         warehousesQuery.isPending ? (
           <div className="flex items-center gap-2.5 py-6 text-[length:var(--text-ws-body)] text-subtle">
@@ -251,6 +279,7 @@ export function ManageWarehousesDialog({
           <ul className="flex flex-col gap-3">
             {warehouses.map((warehouse) => {
               const isBusy = pendingStatusId === warehouse.id;
+              const activateBlockedByPlan = warehouse.status !== 'ACTIVE' && atPlanLimit;
               return (
                 <li
                   key={warehouse.id}
@@ -319,6 +348,7 @@ export function ManageWarehousesDialog({
                           <button
                             type="button"
                             disabled={isBusy}
+                            title={activateBlockedByPlan ? planLimitReason : undefined}
                             aria-label={`Activate warehouse ${warehouse.name}`}
                             onClick={() => void handleStatusChange(warehouse, 'activate')}
                             className="inline-flex min-h-9 items-center gap-1.5 rounded-ws-control border border-primary bg-surface px-3 text-[length:var(--text-ws-caption)] font-medium text-primary transition-colors hover:bg-primary-tint disabled:opacity-50"

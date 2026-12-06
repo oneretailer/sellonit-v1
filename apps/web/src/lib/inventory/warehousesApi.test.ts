@@ -92,14 +92,16 @@ describe('warehousesApi contract (PR #20 /supplier/warehouses*)', () => {
     expect(calls[3]).toMatchObject({
       url: '/api/v1/supplier/warehouses/wh-2/suspend',
       method: 'POST',
-      body: { businessId: 'biz-supplier-1' },
+      body: null,
     });
+    expect(calls[3]?.headers.get(ACTIVE_BUSINESS_HEADER)).toBe('biz-supplier-1');
 
     await warehousesApi.activate('wh-2');
     expect(calls[4]).toMatchObject({
       url: '/api/v1/supplier/warehouses/wh-2/activate',
       method: 'POST',
-      body: { businessId: 'biz-supplier-1' },
+      body: null,
     });
+    expect(calls[4]?.headers.get(ACTIVE_BUSINESS_HEADER)).toBe('biz-supplier-1');
   });
 });

@@ -100,7 +100,6 @@ export const warehousesApi = {
       `/supplier/warehouses/${encodeURIComponent(warehouseId)}/suspend`,
       {
         method: 'POST',
-        body: JSON.stringify(businessId ? { businessId } : {}),
         signal,
       },
     );
@@ -116,7 +115,6 @@ export const warehousesApi = {
       `/supplier/warehouses/${encodeURIComponent(warehouseId)}/activate`,
       {
         method: 'POST',
-        body: JSON.stringify(businessId ? { businessId } : {}),
         signal,
       },
     );
