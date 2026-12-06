@@ -72,13 +72,14 @@ export function useInventorySummary(warehouseId?: string) {
   });
 }
 
-export function useWarehouses() {
+export function useWarehouses(options: { enabled?: boolean } = {}) {
   const { activeBusiness } = useBusiness();
   const businessId = activeBusiness?.id ?? null;
+  const enabled = options.enabled ?? true;
   return useQuery({
     queryKey: inventoryKeys.warehouses(businessId),
     queryFn: ({ signal }) => warehousesApi.list(signal),
-    enabled: businessId !== null,
+    enabled: businessId !== null && enabled,
   });
 }
 

@@ -76,7 +76,7 @@ export function ProductsListPage() {
   const supplierProfile = useSupplierProfileQuery(
     !capabilities.summaryEndpoint ? (activeBusiness?.id ?? null) : null,
   );
-  const warehouses = useWarehouses();
+  const warehouses = useWarehouses({ enabled: !capabilities.summaryEndpoint });
   const publish = usePublishProduct();
   const remove = useDeleteProduct();
 

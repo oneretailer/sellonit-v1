@@ -11,7 +11,9 @@ import {
   productsApi,
 } from '@/lib/products/productsApi';
 import { ApiError, ENDPOINT_NOT_IMPLEMENTED_CODE } from '@/lib/api-client';
+import { warehousesApi } from '@/lib/inventory/warehousesApi';
 import type { Product } from '@/lib/products/types';
+import type { SupplierProfileStatus } from '@/lib/supplier/supplierProfileApi';
 
 vi.mock('next/navigation', async () => (await import('./testState')).navigationMockFactory());
 vi.mock('@/lib/business/BusinessProvider', async () =>
@@ -419,5 +421,82 @@ describe('product form (live WorkspaceProduct contract)', () => {
     ).toBeTruthy();
     expect(screen.getByLabelText(/Product name/)).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true);
+  });
+
+  it('disables Publish product pre-flight with a clear reason when supplier is unapproved or default warehouse is inactive, while keeping Save draft enabled', async () => {
+    const userEventSession = userEvent.setup();
+    const createSpy = vi
+      .spyOn(productsApi, 'create')
+      .mockResolvedValue(savedProduct({ status: 'draft', stockQuantity: null }));
+    const publishSpy = vi.spyOn(productsApi, 'publish');
+
+    let profileStatus: SupplierProfileStatus = 'PENDING_REVIEW';
+    vi.stubGlobal('fetch', (url: string) => {
+      if (String(url).includes('/profile')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ data: { businessId: 'biz-1', status: profileStatus } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${String(url)}`));
+    });
+    vi.spyOn(warehousesApi, 'list').mockResolvedValueOnce([
+      {
+        id: 'wh-main-1',
+        businessId: 'biz-1',
+        name: 'MAIN',
+        code: 'MAIN',
+        address: null,
+        state: 'Lagos',
+        isDefault: true,
+        status: 'ACTIVE',
+        statusReason: null,
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+
+    // 1. Unapproved supplier -> Publish product disabled with reason; Save draft still works.
+    const unapprovedView = renderProducts(<ProductFormPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Supplier profile must be approved before publishing. You can still save a draft.',
+        ),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole('button', { name: 'Publish product' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', false);
+
+    await userEventSession.type(screen.getByLabelText(/Product name/), 'Cotton polo shirt');
+    await userEventSession.type(screen.getByLabelText(/Category/), 'Tops');
+    await userEventSession.type(screen.getByLabelText(/Wholesale price/), '7500');
+    await userEventSession.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(publishSpy).not.toHaveBeenCalled();
+    unapprovedView.unmount();
+
+    // 2. Approved supplier, but no active default warehouse -> Publish product disabled with warehouse reason.
+    profileStatus = 'APPROVED';
+    vi.spyOn(warehousesApi, 'list').mockResolvedValueOnce([]);
+    renderProducts(<ProductFormPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'An active default MAIN warehouse is required before publishing. You can still save a draft.',
+        ),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole('button', { name: 'Publish product' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', false);
+    vi.unstubAllGlobals();
   });
 });

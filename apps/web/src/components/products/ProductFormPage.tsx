@@ -27,6 +27,7 @@ import { cn } from '@/lib/cn';
 import { formatNaira, koboToNaira, nairaToKobo } from '@/lib/money';
 import { ApiError, isEndpointNotImplemented } from '@/lib/api-client';
 import { useBusiness } from '@/lib/business/BusinessProvider';
+import { useWarehouses } from '@/lib/inventory/queries';
 import {
   useCreateProduct,
   useInvalidateProducts,
@@ -48,6 +49,7 @@ import {
   type ProductFormValues,
 } from '@/lib/products/validation';
 import type { Product, ProductCategory, ProductStatus } from '@/lib/products/types';
+import { useSupplierProfileQuery } from '@/lib/supplier/supplierProfileApi';
 import { presentError } from '@/lib/workspace/errors';
 import { ProductImageUploader, type UploaderImage } from './ProductImageUploader';
 import { ProductStatusPill, StockText } from './ProductStatusPill';
@@ -342,7 +344,7 @@ function ProductForm({
   notify: ReturnType<typeof useToast>;
 }) {
   const isEdit = product !== undefined;
-  const { can } = useBusiness();
+  const { activeBusiness, can } = useBusiness();
   const capabilities = productsApi.getCapabilities();
   const canSetPricing = capabilities.pricingRule && can('pricing:set');
   const initialValues = useMemo(
@@ -395,6 +397,37 @@ function ProductForm({
   const isArchived = product?.status === 'archived';
   const formDisabled = busy || catalogueUnavailable || isArchived;
   const saveChangesOnly = product !== undefined && product.status !== 'draft';
+  const checkLivePublishPreflight = !saveChangesOnly && !capabilities.summaryEndpoint;
+  const supplierProfile = useSupplierProfileQuery(
+    checkLivePublishPreflight ? (activeBusiness?.id ?? null) : null,
+  );
+  const warehouses = useWarehouses({ enabled: checkLivePublishPreflight });
+
+  const publishBlockedReason = useMemo(() => {
+    if (saveChangesOnly) return null;
+    if (supplierProfile.data !== undefined && supplierProfile.data.status !== 'APPROVED') {
+      return 'Supplier profile must be approved before publishing. You can still save a draft.';
+    }
+    if (
+      checkLivePublishPreflight &&
+      warehouses.data !== undefined &&
+      !warehouses.data.some((warehouse) => warehouse.isDefault && warehouse.status === 'ACTIVE')
+    ) {
+      return 'An active default MAIN warehouse is required before publishing. You can still save a draft.';
+    }
+    if (isEdit && capabilities.generatedSku && !product.sku.trim()) {
+      return 'Add a variant SKU before publishing. You can still save a draft.';
+    }
+    return null;
+  }, [
+    capabilities.generatedSku,
+    checkLivePublishPreflight,
+    isEdit,
+    product,
+    saveChangesOnly,
+    supplierProfile.data,
+    warehouses.data,
+  ]);
 
   const isDirty =
     formState.isDirty ||
@@ -495,6 +528,7 @@ function ProductForm({
 
   function handleSave(intent: ProductFormIntent) {
     if (formDisabled || uploading) return;
+    if (intent === 'publish' && publishBlockedReason) return;
     setAlertMessage(null);
     const errors = validateProduct(getValues(), uploadedImages.length, intent, validationOptions);
     if (Object.keys(errors).length > 0) {
@@ -882,10 +916,19 @@ function ProductForm({
                   ? 'Save to update the product details and wholesale price.'
                   : 'Publishing lists this product for retailers to discover. Save a draft to finish it later.'}
             </p>
+            {publishBlockedReason ? (
+              <p
+                role="status"
+                className="mt-3 rounded-ws-control border border-warning/30 bg-warning-tint px-3 py-2 text-[length:var(--text-ws-caption)] leading-5 text-warning"
+              >
+                {publishBlockedReason}
+              </p>
+            ) : null}
             <div className="mt-4 flex flex-col gap-3">
               <button
                 type="button"
-                disabled={formDisabled || uploading}
+                disabled={formDisabled || uploading || Boolean(publishBlockedReason)}
+                title={publishBlockedReason ?? undefined}
                 onClick={() => handleSave('publish')}
                 className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-ws-control bg-primary px-5 text-[length:var(--text-ws-body)] font-semibold text-on-primary transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-primary-disabled"
               >

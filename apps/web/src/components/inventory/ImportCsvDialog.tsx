@@ -474,7 +474,6 @@ export function ImportCsvDialog({
       });
       if (controller.signal.aborted) return;
       const count = result.updatedCount;
-      const productWord = count === 1 ? 'product' : 'products';
       setMachine((prev) => ({
         ...prev,
         stage: 'complete',
@@ -482,7 +481,7 @@ export function ImportCsvDialog({
       }));
       notify({
         title: 'Stock imported',
-        description: `Updated available stock for ${countFormat.format(count)} ${productWord}.`,
+        description: `Processed ${countFormat.format(count)} ${count === 1 ? 'row' : 'rows'} from your CSV file.`,
       });
     } catch (caught) {
       if (controller.signal.aborted) return;
@@ -980,9 +979,8 @@ export function ImportCsvDialog({
                 Stock import complete
               </p>
               <p className="mt-0.5 text-[length:var(--text-ws-caption)] text-subtle">
-                {twoStepCsvPreview
-                  ? `Updated available stock for ${countFormat.format(machine.updatedCount)} ${machine.updatedCount === 1 ? 'product' : 'products'}.`
-                  : `Processed ${countFormat.format(machine.updatedCount)} ${machine.updatedCount === 1 ? 'row' : 'rows'} from your CSV file.`}
+                Processed {countFormat.format(machine.updatedCount)}{' '}
+                {machine.updatedCount === 1 ? 'row' : 'rows'} from your CSV file.
               </p>
             </div>
           </div>

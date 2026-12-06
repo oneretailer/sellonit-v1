@@ -155,6 +155,7 @@ export function ManageWarehousesDialog({
     warehouse: WorkspaceWarehouse,
     nextAction: 'suspend' | 'activate',
   ) {
+    if (nextAction === 'activate' && atPlanLimit) return;
     setAlertMessage(null);
     setPendingStatusId(warehouse.id);
     try {
@@ -347,11 +348,11 @@ export function ManageWarehousesDialog({
                         ) : (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || activateBlockedByPlan}
                             title={activateBlockedByPlan ? planLimitReason : undefined}
                             aria-label={`Activate warehouse ${warehouse.name}`}
                             onClick={() => void handleStatusChange(warehouse, 'activate')}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded-ws-control border border-primary bg-surface px-3 text-[length:var(--text-ws-caption)] font-medium text-primary transition-colors hover:bg-primary-tint disabled:opacity-50"
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-ws-control border border-primary bg-surface px-3 text-[length:var(--text-ws-caption)] font-medium text-primary transition-colors hover:bg-primary-tint disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {isBusy ? <Spinner /> : null}
                             Activate

@@ -520,6 +520,8 @@ describe('InventoryPage, AdjustStockDialog & ImportCsvDialog', () => {
     // 7. complete state
     await user.click(within(dialog).getByRole('button', { name: 'Confirm import' }));
     await waitFor(() => expect(within(dialog).getByText('Stock import complete')).toBeTruthy());
+    expect(within(dialog).getByText('Processed 2 rows from your CSV file.')).toBeTruthy();
+    expect(within(dialog).queryByText(/Updated available stock/i)).toBeNull();
     expect(confirmSpy).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Stock imported')).toBeTruthy();
 
@@ -659,10 +661,10 @@ describe('InventoryPage (live PR #20 & PR #21 contracts)', () => {
     });
   });
 
-  it('disables Add warehouse with a plan-limit reason while MAIN is active, locks MAIN code on edit, and supports warehouse status actions', async () => {
+  it('disables Add warehouse and Activate at the plan limit while MAIN is active, locks MAIN code on edit, and enables Activate when below cap', async () => {
     const user = userEvent.setup();
     vi.spyOn(inventoryApi, 'list').mockResolvedValue(page([liveRow], 1));
-    vi.spyOn(warehousesApi, 'list').mockResolvedValue([
+    const listWarehousesSpy = vi.spyOn(warehousesApi, 'list').mockResolvedValue([
       ...SAMPLE_WAREHOUSES,
       {
         id: 'wh-abj-2',
@@ -678,25 +680,42 @@ describe('InventoryPage (live PR #20 & PR #21 contracts)', () => {
         updatedAt: '2026-10-01T00:00:00.000Z',
       },
     ]);
-    const activateSpy = vi
-      .spyOn(warehousesApi, 'activate')
-      .mockRejectedValueOnce(
-        new ApiError(409, 'LIMIT_REACHED', 'Warehouse limit reached for plan'),
-      );
+    const activateSpy = vi.spyOn(warehousesApi, 'activate').mockResolvedValueOnce({
+      id: 'wh-abj-2',
+      businessId: 'biz-1',
+      name: 'Abuja Hub',
+      code: 'ABJ-01',
+      address: 'Wuse 2',
+      state: 'FCT',
+      isDefault: false,
+      status: 'ACTIVE',
+      statusReason: null,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    });
 
-    renderProducts(<InventoryPage />);
+    const cappedView = renderProducts(<InventoryPage />);
     const openBtn = await screen.findByRole('button', { name: /^Warehouses$/i });
     await user.click(openBtn);
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Suspended · Plan limit')).toBeTruthy();
 
-    // Add warehouse is disabled upfront with clear plan-limit explanation while MAIN is active.
+    // Both Add warehouse and Activate on suspended warehouses are disabled at the plan limit.
     const addBtn = within(dialog).getByRole('button', { name: /Add warehouse/i });
     expect(addBtn.hasAttribute('disabled')).toBe(true);
     expect(
       within(dialog).getByText('Your plan allows 1 active warehouse — MAIN already exists.'),
     ).toBeTruthy();
+
+    const activateAbjBtn = within(dialog).getByRole('button', {
+      name: 'Activate warehouse Abuja Hub',
+    });
+    expect(activateAbjBtn.hasAttribute('disabled')).toBe(true);
+    expect(activateAbjBtn.getAttribute('title')).toBe(
+      'Your plan allows 1 active warehouse — MAIN already exists.',
+    );
+    expect(activateSpy).not.toHaveBeenCalled();
 
     // Default warehouse cannot be suspended and keeps MAIN code disabled on edit.
     expect(within(dialog).queryByRole('button', { name: 'Suspend warehouse MAIN' })).toBeNull();
@@ -707,13 +726,33 @@ describe('InventoryPage (live PR #20 & PR #21 contracts)', () => {
         .hasAttribute('disabled'),
     ).toBe(true);
     await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    cappedView.unmount();
 
-    // Activating suspended warehouse surfaces LIMIT_REACHED when over cap.
-    await user.click(within(dialog).getByRole('button', { name: 'Activate warehouse Abuja Hub' }));
+    // When active count is below cap (0 active warehouses), Activate is enabled and invokes activate().
+    listWarehousesSpy.mockResolvedValue([
+      {
+        id: 'wh-abj-2',
+        businessId: 'biz-1',
+        name: 'Abuja Hub',
+        code: 'ABJ-01',
+        address: 'Wuse 2',
+        state: 'FCT',
+        isDefault: false,
+        status: 'SUSPENDED',
+        statusReason: 'MANUAL',
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+    renderProducts(<InventoryPage />);
+    await user.click(await screen.findByRole('button', { name: /^Warehouses$/i }));
+    const uncappedDialog = await screen.findByRole('dialog');
+    const enabledActivateBtn = within(uncappedDialog).getByRole('button', {
+      name: 'Activate warehouse Abuja Hub',
+    });
+    expect(enabledActivateBtn.hasAttribute('disabled')).toBe(false);
+    await user.click(enabledActivateBtn);
     await waitFor(() => expect(activateSpy).toHaveBeenCalledWith('wh-abj-2', undefined));
-    await waitFor(() =>
-      expect(within(dialog).getByText(/Your plan limit has been reached\./i)).toBeTruthy(),
-    );
   });
 
   it('shows set-quantity CSV copy, recovers from poll timeout via Check status, and reports Processed rows on completion', async () => {
