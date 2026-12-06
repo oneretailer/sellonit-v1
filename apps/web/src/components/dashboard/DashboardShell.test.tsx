@@ -2,7 +2,7 @@
 
 import type { AnchorHTMLAttributes, ImgHTMLAttributes } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DashboardShell, getSetupProgress } from './DashboardShell';
 import { DASHBOARD_NAV_GROUPS, dashboardNavItemForPath } from './navigation';
@@ -199,5 +199,40 @@ describe('supplier workspace shell', () => {
     ).toBeTruthy();
     await userEventSession.click(screen.getByRole('button', { name: 'Account menu' }));
     expect(screen.getByRole('menuitem', { name: 'Log out' })).toBeTruthy();
+  });
+
+  it('keeps mobile drawer navigation sized to content with all groups expanded and profile footer at the bottom', async () => {
+    const userEventSession = userEvent.setup();
+    renderShell();
+    await userEventSession.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Supplier workspace navigation' });
+    const nav = within(dialog).getByRole('navigation', { name: 'Supplier workspace navigation' });
+
+    // Navigation must not carry min-h-0 / flex-1 so it never shrinks below its content height.
+    expect(nav.className).not.toContain('min-h-0');
+    expect(nav.className).not.toContain('flex-1');
+
+    // All three groups start expanded so Orders, Fulfilment, Analytics, and Business profile are present.
+    expect(within(dialog).getByRole('link', { name: 'Orders' })).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Fulfilment' })).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Analytics' })).toBeTruthy();
+    const businessProfileLink = within(dialog).getByRole('link', { name: 'Business profile' });
+    expect(businessProfileLink).toBeTruthy();
+
+    // Footer sits after Business profile in flow with mt-5 shrink-0 instead of mt-auto.
+    const footerName = within(dialog).getByText('Ada Lovelace');
+    const footerEmail = within(dialog).getByText('ada@example.com');
+    const footer = footerName.parentElement;
+    expect(footer).not.toBeNull();
+    expect(footer?.className).toContain('mt-5');
+    expect(footer?.className).toContain('shrink-0');
+    expect(footer?.className).not.toContain('mt-auto');
+    expect(
+      Boolean(
+        businessProfileLink.compareDocumentPosition(footerName) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(footerEmail).toBeTruthy();
   });
 });

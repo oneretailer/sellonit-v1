@@ -150,7 +150,7 @@ function Navigation({
     );
   }
   return (
-    <nav aria-label="Supplier workspace navigation" className="flex min-h-0 flex-1 flex-col gap-3">
+    <nav aria-label="Supplier workspace navigation" className="flex flex-col gap-3">
       {dashboard && overview ? (
         <div className="flex flex-col gap-1">
           <div className="flex min-h-10 items-center gap-3 px-3 text-[length:var(--text-ws-body)] font-semibold text-ink">
@@ -561,7 +561,7 @@ export function DashboardShell({
             activePath={activePath}
             onNavigate={closeDrawer}
           />
-          <div className="mt-auto border-t border-line px-3 pt-4">
+          <div className="mt-5 shrink-0 border-t border-line px-3 pt-4">
             <p className="truncate text-[length:var(--text-ws-label)] font-medium text-ink">
               {fullName}
             </p>
