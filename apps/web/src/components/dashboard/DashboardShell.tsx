@@ -418,6 +418,18 @@ export function DashboardShell({
     document.body.style.overflow = 'hidden';
     dialog.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
 
+    const viewport = window.visualViewport;
+    function syncViewportHeight() {
+      if (!drawerRef.current) return;
+      const height = viewport?.height ?? window.innerHeight;
+      if (height > 0) {
+        drawerRef.current.style.height = `${Math.round(height)}px`;
+      }
+    }
+    syncViewportHeight();
+    viewport?.addEventListener('resize', syncViewportHeight);
+    window.addEventListener('resize', syncViewportHeight);
+
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -443,6 +455,9 @@ export function DashboardShell({
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
+      dialog.style.height = '';
+      viewport?.removeEventListener('resize', syncViewportHeight);
+      window.removeEventListener('resize', syncViewportHeight);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [drawerOpen]);
@@ -539,9 +554,9 @@ export function DashboardShell({
             event.clientY > rect.bottom;
           if (outside) closeDrawer();
         }}
-        className="fixed inset-y-0 left-0 m-0 h-dvh w-[min(20rem,85vw)] max-w-none border-0 bg-surface p-0 shadow-ws-dialog backdrop:bg-backdrop lg:hidden"
+        className="fixed inset-y-0 left-0 m-0 h-full max-h-none w-[min(20rem,85vw)] max-w-none overflow-y-auto overscroll-contain border-0 bg-surface p-0 shadow-ws-dialog backdrop:bg-backdrop [-webkit-overflow-scrolling:touch] lg:hidden"
       >
-        <div className="flex h-full flex-col overflow-y-auto p-4">
+        <div className="min-h-full p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
           <div className="mb-4 flex items-center justify-between">
             {/* eslint-disable-next-line @next/next/no-img-element -- brand wordmark served locally. */}
             <img src="/wordmark.svg" alt="Sellonit" className="h-7 w-auto" />
