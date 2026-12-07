@@ -823,6 +823,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/supplier/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get sales and order analytics for the active supplier business
+         * @description Requires an OWNER or MANAGER membership and an active ENTERPRISE or ENTERPRISE_PLUS subscription. Sales include PAID and COMPLETED supplier order snapshots only; dates are UTC calendar days and may span at most 366 days.
+         */
+        get: {
+            parameters: {
+                query: {
+                    businessId?: components["parameters"]["BusinessQuery"];
+                    from: string;
+                    to: string;
+                };
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Supplier sales and order analytics */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiResponseSupplierAnalyticsDashboard"];
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/{businessId}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get sales and order analytics for a supplier business
+         * @description Same authorization, subscription, and date-range rules as GET /supplier/analytics.
+         */
+        get: {
+            parameters: {
+                query: {
+                    from: string;
+                    to: string;
+                };
+                header?: never;
+                path: {
+                    businessId: components["parameters"]["BusinessId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Supplier sales and order analytics */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiResponseSupplierAnalyticsDashboard"];
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supplier/profile/submit": {
         parameters: {
             query?: never;
@@ -6124,6 +6222,59 @@ export interface components {
         };
         ApiResponseSupplierProfile: components["schemas"]["ApiResponse"] & {
             data?: components["schemas"]["SupplierProfile"];
+        };
+        ApiResponseSupplierAnalyticsDashboard: {
+            data: components["schemas"]["SupplierAnalyticsDashboard"];
+        };
+        SupplierAnalyticsDashboard: {
+            period: {
+                /** Format: date */
+                from: string;
+                /** Format: date */
+                to: string;
+            };
+            summary: {
+                /** @description Paid supplier revenue in integer kobo. */
+                totalSalesKobo: number;
+                /** @description All orders created in the period, including cancelled orders. */
+                orderCount: number;
+                retailerOrderCount: number;
+                paidOrderCount: number;
+                /** @description Orders in PAID status awaiting fulfilment. */
+                awaitingFulfilment: number;
+                averageOrderValueKobo: number;
+            };
+            salesTrend: {
+                /** Format: date */
+                date: string;
+                orderCount: number;
+                salesKobo: number;
+            }[];
+            orderStatus: {
+                new: number;
+                paid: number;
+                completed: number;
+                cancelled: number;
+            };
+            topProducts: {
+                productId: string | null;
+                productName: string;
+                sku: string;
+                unitsSold: number;
+                salesKobo: number;
+            }[];
+            recentOrders: {
+                /** Format: uuid */
+                id: string;
+                orderNumber: string;
+                retailerName: string;
+                retailerLocation: string | null;
+                status: components["schemas"]["OrderState"];
+                /** Format: date-time */
+                orderedAt: string;
+                itemCount: number;
+                totalKobo: number;
+            }[];
         };
         ApiResponseRetailerProfile: components["schemas"]["ApiResponse"] & {
             data?: components["schemas"]["RetailerProfile"];

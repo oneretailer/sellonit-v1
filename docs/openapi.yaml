@@ -55,6 +55,7 @@ tags:
   - name: Businesses
   - name: Stores
   - name: Supplier Profiles
+  - name: Supplier Analytics
   - name: Supplier Products
   - name: Retailer Profiles
   - name: Retailer Listings
@@ -518,6 +519,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponseSupplierProfile'
+
+  /supplier/analytics:
+    get:
+      tags: [Supplier Analytics]
+      summary: Get sales and order analytics for the active supplier business
+      description: Requires an OWNER or MANAGER membership and an active ENTERPRISE or ENTERPRISE_PLUS subscription. Sales include PAID and COMPLETED supplier order snapshots only; dates are UTC calendar days and may span at most 366 days.
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+        - {$ref: '#/components/parameters/BusinessQuery'}
+        - name: from
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: true
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Supplier sales and order analytics
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiResponseSupplierAnalyticsDashboard'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /supplier/{businessId}/analytics:
+    parameters:
+      - {$ref: '#/components/parameters/BusinessId'}
+    get:
+      tags: [Supplier Analytics]
+      summary: Get sales and order analytics for a supplier business
+      description: Same authorization, subscription, and date-range rules as GET /supplier/analytics.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: true
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Supplier sales and order analytics
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiResponseSupplierAnalyticsDashboard'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 
   /supplier/profile/submit:
     post:
@@ -3923,6 +3975,77 @@ components:
         - $ref: '#/components/schemas/ApiResponse'
         - type: object
           properties: {data: {$ref: '#/components/schemas/SupplierProfile'}}
+
+    ApiResponseSupplierAnalyticsDashboard:
+      type: object
+      required: [data]
+      properties:
+        data: {$ref: '#/components/schemas/SupplierAnalyticsDashboard'}
+    SupplierAnalyticsDashboard:
+      type: object
+      required: [period, summary, salesTrend, orderStatus, topProducts, recentOrders]
+      properties:
+        period:
+          type: object
+          required: [from, to]
+          properties:
+            from: {type: string, format: date}
+            to: {type: string, format: date}
+        summary:
+          type: object
+          required: [totalSalesKobo, orderCount, retailerOrderCount, paidOrderCount, awaitingFulfilment, averageOrderValueKobo]
+          properties:
+            totalSalesKobo: {type: integer, minimum: 0, maximum: 9007199254740991, description: Paid supplier revenue in integer kobo.}
+            orderCount:
+              type: integer
+              minimum: 0
+              description: "All orders created in the period, including cancelled orders."
+            retailerOrderCount: {type: integer, minimum: 0}
+            paidOrderCount: {type: integer, minimum: 0}
+            awaitingFulfilment: {type: integer, minimum: 0, description: Orders in PAID status awaiting fulfilment.}
+            averageOrderValueKobo: {type: integer, minimum: 0, maximum: 9007199254740991}
+        salesTrend:
+          type: array
+          items:
+            type: object
+            required: [date, orderCount, salesKobo]
+            properties:
+              date: {type: string, format: date}
+              orderCount: {type: integer, minimum: 0}
+              salesKobo: {type: integer, minimum: 0, maximum: 9007199254740991}
+        orderStatus:
+          type: object
+          required: [new, paid, completed, cancelled]
+          properties:
+            new: {type: integer, minimum: 0}
+            paid: {type: integer, minimum: 0}
+            completed: {type: integer, minimum: 0}
+            cancelled: {type: integer, minimum: 0}
+        topProducts:
+          type: array
+          items:
+            type: object
+            required: [productId, productName, sku, unitsSold, salesKobo]
+            properties:
+              productId: {type: [string, 'null']}
+              productName: {type: string}
+              sku: {type: string}
+              unitsSold: {type: integer, minimum: 0}
+              salesKobo: {type: integer, minimum: 0, maximum: 9007199254740991}
+        recentOrders:
+          type: array
+          items:
+            type: object
+            required: [id, orderNumber, retailerName, retailerLocation, status, orderedAt, itemCount, totalKobo]
+            properties:
+              id: {type: string, format: uuid}
+              orderNumber: {type: string}
+              retailerName: {type: string}
+              retailerLocation: {type: [string, 'null']}
+              status: {$ref: '#/components/schemas/OrderState'}
+              orderedAt: {type: string, format: date-time}
+              itemCount: {type: integer, minimum: 0}
+              totalKobo: {type: integer, minimum: 0, maximum: 9007199254740991}
 
     ApiResponseRetailerProfile:
       allOf:

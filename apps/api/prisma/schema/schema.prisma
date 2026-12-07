@@ -92,6 +92,8 @@ model Business {
   warehouses           Warehouse[]
   auditLogs            AuditLog[]
   inventoryImports     InventoryImportJob[]
+  supplierOrders       SupplierSalesOrder[]  @relation("SupplierSalesOrders")
+  retailerOrders       SupplierSalesOrder[]  @relation("RetailerSupplierOrders")
 }
 
 model Membership {

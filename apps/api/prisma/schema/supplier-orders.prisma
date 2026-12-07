@@ -1,0 +1,45 @@
+enum SupplierSalesOrderStatus {
+  NEW
+  PAID
+  COMPLETED
+  CANCELLED
+}
+
+model SupplierSalesOrder {
+  id                 String                   @id @default(uuid())
+  businessId         String
+  sourceOrderId      String
+  orderNumber        String
+  retailerBusinessId String?
+  retailerName       String
+  retailerLocation   String?
+  status             SupplierSalesOrderStatus @default(NEW)
+  totalKobo          BigInt
+  orderedAt          DateTime                 @default(now())
+  paidAt             DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  business           Business                 @relation("SupplierSalesOrders", fields: [businessId], references: [id], onDelete: Cascade)
+  retailerBusiness   Business?                @relation("RetailerSupplierOrders", fields: [retailerBusinessId], references: [id], onDelete: SetNull)
+  items              SupplierSalesOrderItem[]
+
+  @@unique([businessId, sourceOrderId])
+  @@index([businessId, orderedAt])
+  @@index([businessId, status, orderedAt])
+  @@index([businessId, paidAt])
+}
+
+model SupplierSalesOrderItem {
+  id            String             @id @default(uuid())
+  orderId       String
+  productId     String?
+  variantId     String?
+  productName   String
+  sku           String
+  quantity      Int
+  unitPriceKobo BigInt
+  totalKobo     BigInt
+  order         SupplierSalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}

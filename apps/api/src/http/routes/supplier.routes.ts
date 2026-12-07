@@ -30,6 +30,7 @@ import {
   receiveInventoryCsv,
   uploadInventoryCsvHandler,
 } from '../../modules/inventory/csv-import.handlers.js';
+import { getSupplierAnalyticsHandler } from '../../modules/supplier-analytics/supplier-analytics.handlers.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -82,9 +83,11 @@ router.get(
   requirePermission('product:read'),
   getInventoryLedgerHandler,
 );
+router.get('/analytics', getSupplierAnalyticsHandler);
 router.get('/profile', getSupplierProfileHandler);
 router.put('/profile', upsertSupplierProfileHandler);
 router.post('/profile/submit', submitSupplierProfileHandler);
+router.get('/:businessId/analytics', getSupplierAnalyticsHandler);
 router.get('/:businessId/profile', getSupplierProfileHandler);
 router.put('/:businessId/profile', upsertSupplierProfileHandler);
 router.post('/:businessId/profile/submit', submitSupplierProfileHandler);

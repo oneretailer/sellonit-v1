@@ -30,6 +30,28 @@
 
 ---
 
+### Supplier Sales Analytics API — Implemented 2026-12-07
+
+- `GET /api/v1/supplier/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD` uses
+  `X-Business-Id`; `GET /api/v1/supplier/:businessId/analytics` is the
+  path-scoped alias.
+- Access is limited to supplier owners/managers with an active Enterprise or
+  Enterprise Plus subscription. Date ranges use inclusive UTC calendar dates
+  and are capped at 366 days.
+- The response includes supplier sales totals/trend, order counts/statuses,
+  top products, and the ten most recent orders. Only `PAID` and `COMPLETED`
+  orders contribute to sales.
+- Supplier-scoped order snapshots and guarded lifecycle transitions are stored
+  by `supplier-orders.service.ts` and are intended for trusted checkout and
+  settlement integration. No public supplier write endpoint is provided to
+  create analytics records. Because checkout/payment flows are not implemented,
+  analytics remains empty until a trusted commerce caller records orders.
+
+This implements the sales/order analytics data API only; the supplier dashboard
+presentation and setup-progress endpoint remain frontend/follow-up work.
+
+---
+
 ## Detailed Backend Tasks
 
 ### `BE-001` — Implement Session Logout (`POST /api/v1/auth/logout`)
@@ -101,6 +123,10 @@
 ### `BE-003` — Implement Supplier Dashboard Overview & Authoritative Setup Progress
 
 - **Priority:** **P1 (High)**
+- **Implementation note:** The supplier sales/order analytics portion is now
+  available at `GET /supplier/analytics` (see the implementation note above).
+  `GET /supplier/dashboard` and authoritative setup progress are still
+  unimplemented.
 - **Why Frontend Needs It:** `/dashboard/overview` (`apps/web/src/lib/dashboard/supplierDashboard.ts:80-86`) requests `GET /api/v1/supplier/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD` for KPI cards, revenue chart, top products, order breakdown, recent orders, and `setup.completedStepIds`. Currently Steps 1 (`business-information`) and 2 (`supplier-profile`) are derived from `GET /businesses` and `GET /supplier/:businessId/profile`, while Steps 3–6 and dashboard metrics have no endpoint.
 - **Proposed Contract:**
   - **Method & Path:** `GET /api/v1/supplier/:businessId/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD` (and alias `GET /api/v1/supplier/dashboard` reading `X-Business-Id`).
