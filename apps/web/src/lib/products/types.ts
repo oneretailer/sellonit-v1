@@ -33,7 +33,10 @@ export type Product = {
   name: string;
   description: string;
   category: string;
+  /** Platform SKU (`SLN-<UUID>` on live `WorkspaceProduct`, or mock SKU in dev mocks). */
   sku: string;
+  /** Optional supplier-provided product code (`defaultVariant.supplierSku`). */
+  supplierSku?: string | null;
   /** Integer kobo (`defaultVariant.basePriceKobo` in `WorkspaceProduct`). */
   wholesalePrice: number;
   /** `null` when physical stock is not tracked on the backend response (`PR #18`). */
@@ -58,6 +61,8 @@ export type Product = {
 export type ProductCapabilities = {
   images: boolean;
   stock: boolean;
+  generatedSku: boolean;
+  pricingRule: boolean;
   categoriesEndpoint: boolean;
   summaryEndpoint: boolean;
   serverStatusAndCategoryFilters: boolean;
@@ -107,6 +112,8 @@ export type ProductInput = {
   sku: string;
   /** Integer kobo. */
   wholesalePrice: number;
+  /** Optional retail markup cap in kobo (`null` = uncapped). */
+  maxMarkupKobo?: number | null;
   stockQuantity: number;
   imageIds: string[];
 };

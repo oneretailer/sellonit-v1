@@ -17,6 +17,7 @@ import { isEndpointNotImplemented } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { formatNaira } from '@/lib/money';
 import { useBusiness } from '@/lib/business/BusinessProvider';
+import { useWarehouses } from '@/lib/inventory/queries';
 import {
   useDeleteProduct,
   useProductCategories,
@@ -27,11 +28,12 @@ import {
 import { productsApi } from '@/lib/products/productsApi';
 import { PRODUCTS_PAGE_SIZE, PRODUCT_ROUTES } from '@/lib/products/constants';
 import type { Product } from '@/lib/products/types';
+import { useSupplierProfileQuery } from '@/lib/supplier/supplierProfileApi';
 import { presentError } from '@/lib/workspace/errors';
 import { ProductDetailsDialog } from './ProductDetailsDialog';
 import { ProductStatCard } from './ProductStatCard';
 import { ProductStatusPill, StockText } from './ProductStatusPill';
-import { ProductRowMenu } from './ProductRowMenu';
+import { getProductPublishDisabledReason, ProductRowMenu } from './ProductRowMenu';
 import { ProductsTableSkeleton } from './ProductsTableSkeleton';
 import { useProductFilters, type ProductsTab } from './useProductFilters';
 
@@ -65,12 +67,16 @@ const TABS: { id: ProductsTab; label: string }[] = [
 export function ProductsListPage() {
   const { filters, params, searchText, setSearch, setFilters, clearFilters, hasActiveFilters } =
     useProductFilters();
-  const { can } = useBusiness();
+  const { activeBusiness, can } = useBusiness();
   const notify = useToast();
   const capabilities = productsApi.getCapabilities();
   const list = useProductsList(params);
   const summary = useProductSummary({ enabled: capabilities.summaryEndpoint });
   const categories = useProductCategories({ enabled: capabilities.categoriesEndpoint });
+  const supplierProfile = useSupplierProfileQuery(
+    !capabilities.summaryEndpoint ? (activeBusiness?.id ?? null) : null,
+  );
+  const warehouses = useWarehouses({ enabled: !capabilities.summaryEndpoint });
   const publish = usePublishProduct();
   const remove = useDeleteProduct();
 
@@ -181,6 +187,15 @@ export function ProductsListPage() {
             product={product}
             canUnpublish={capabilities.unpublish}
             canDelete={capabilities.remove}
+            publishDisabledReason={getProductPublishDisabledReason(product, {
+              supplierStatus: supplierProfile.data?.status,
+              hasActiveDefaultWarehouse:
+                !capabilities.summaryEndpoint && warehouses.data !== undefined
+                  ? warehouses.data.some(
+                      (warehouse) => warehouse.isDefault && warehouse.status === 'ACTIVE',
+                    )
+                  : undefined,
+            })}
             onTogglePublish={togglePublish}
             onDelete={(target) => {
               setDeleteError(null);

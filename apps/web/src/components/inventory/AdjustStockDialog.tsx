@@ -30,7 +30,7 @@ export function AdjustStockDialog({
   item: InventoryItem;
   returnFocusTo?: HTMLElement | null;
   onClose: () => void;
-  /** Triggered on 409 conflict so the parent list refetches authoritative stock. */
+  /** Optional callback triggered on 409 so the parent list refetches authoritative stock. */
   onRefreshConflict?: () => Promise<InventoryItem | undefined>;
 }) {
   const adjustmentLabelId = useId();
@@ -42,12 +42,17 @@ export function AdjustStockDialog({
 
   const [direction, setDirection] = useState<AdjustmentDirection>('increase');
   const [quantityText, setQuantityText] = useState('');
+  const [reasonText, setReasonText] = useState('');
   const [touched, setTouched] = useState(false);
   const [serverFieldError, setServerFieldError] = useState<string | null>(null);
   const [submitAlert, setSubmitAlert] = useState<string | null>(null);
-  const [conflictAvailable, setConflictAvailable] = useState<number | null>(null);
 
-  const currentAvailable = conflictAvailable ?? item.availableQuantity;
+  const variantId = item.variantId?.trim() ?? '';
+  const missingVariant = variantId.length === 0;
+  const isSuspended = item.warehouseStatus === 'SUSPENDED' || item.inventoryStatus === 'SUSPENDED';
+  const locked = isSuspended || missingVariant;
+
+  const currentAvailable = item.availableQuantity;
   const validation = validateStockAdjustment(quantityText, direction, currentAvailable);
   const proposed = formatProposedChange({
     direction,
@@ -77,7 +82,7 @@ export function AdjustStockDialog({
   }
 
   function handleRadioKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (submitting) return;
+    if (submitting || locked) return;
     if (
       event.key === 'ArrowRight' ||
       event.key === 'ArrowDown' ||
@@ -100,14 +105,24 @@ export function AdjustStockDialog({
     setTouched(true);
     setServerFieldError(null);
     setSubmitAlert(null);
-    if (!validation.valid || submitting) return;
+    if (missingVariant) {
+      setSubmitAlert('Select a product variant before adjusting stock.');
+      return;
+    }
+    if (!validation.valid || submitting || isSuspended) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const trimmedReason = reasonText.trim();
     try {
       await adjustMutation.mutateAsync({
-        productId: item.productId,
-        input: { direction, quantity: validation.quantity },
+        input: {
+          direction,
+          quantity: validation.quantity,
+          variantId,
+          ...(item.warehouseId ? { warehouseId: item.warehouseId } : {}),
+          ...(trimmedReason ? { reason: trimmedReason } : {}),
+        },
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -125,23 +140,27 @@ export function AdjustStockDialog({
           setServerFieldError(caught.fields.quantity);
           return;
         }
-        if (caught.status === 422) {
+        if (caught.status === 422 || caught.code === 'INSUFFICIENT_INVENTORY') {
           setServerFieldError(caught.message);
           return;
         }
-        if (caught.status === 409) {
-          const refreshed = await onRefreshConflict?.();
-          const updatedQty = refreshed?.availableQuantity;
-          if (typeof updatedQty === 'number') {
-            setConflictAvailable(updatedQty);
-            setSubmitAlert(
-              `Available stock changed to ${countFormat.format(updatedQty)} while you were editing. Review your adjustment and try again.`,
-            );
-          } else {
-            setSubmitAlert(
-              'Available stock changed while you were editing. Review the current stock above and try again.',
-            );
-          }
+        if (caught.code === 'INVENTORY_UNAVAILABLE') {
+          void onRefreshConflict?.();
+          const reservedDetail =
+            typeof item.reservedQuantity === 'number'
+              ? ` (${countFormat.format(item.reservedQuantity)} reserved)`
+              : '';
+          setSubmitAlert(
+            `This decrease would take stock below the reserved quantity${reservedDetail}, or this stock row is suspended.`,
+          );
+          return;
+        }
+        if (
+          caught.code === 'WAREHOUSE_SUSPENDED' ||
+          caught.code === 'INVENTORY_SUSPENDED' ||
+          caught.code === 'BUSINESS_SUSPENDED'
+        ) {
+          setSubmitAlert(presentError(caught).message);
           return;
         }
       }
@@ -180,7 +199,7 @@ export function AdjustStockDialog({
           </button>
           <button
             type="button"
-            disabled={!validation.valid || submitting}
+            disabled={!validation.valid || submitting || locked}
             onClick={() => void handleSubmit()}
             className={dialogPrimaryClass}
           >
@@ -195,8 +214,34 @@ export function AdjustStockDialog({
         <p className="truncate text-[length:var(--text-ws-body)] font-medium text-ink">
           {item.name}
         </p>
-        <p className="truncate text-[length:var(--text-ws-caption)] text-caption">{item.sku}</p>
+        <div className="flex flex-wrap items-center gap-2 text-[length:var(--text-ws-caption)] text-caption">
+          <span>{item.sku}</span>
+          {item.warehouseCode ? (
+            <span className="rounded-full border border-line bg-canvas px-2 py-0.5 font-mono text-[11px] font-medium text-ink">
+              {item.warehouseCode}
+            </span>
+          ) : null}
+        </div>
       </div>
+
+      {missingVariant ? (
+        <p
+          role="alert"
+          className="rounded-ws-card border border-warning/30 bg-warning-tint px-4 py-3 text-[length:var(--text-ws-body)] text-warning"
+        >
+          Select a product variant before adjusting stock.
+        </p>
+      ) : null}
+
+      {isSuspended ? (
+        <p
+          role="alert"
+          className="rounded-ws-card border border-warning/30 bg-warning-tint px-4 py-3 text-[length:var(--text-ws-body)] text-warning"
+        >
+          This warehouse or stock row is currently suspended. Activate the warehouse to adjust
+          stock.
+        </p>
+      ) : null}
 
       {/* Current available & Reserved summary box */}
       <div className="grid grid-cols-2 gap-4 rounded-ws-card bg-canvas p-4">
@@ -249,7 +294,7 @@ export function AdjustStockDialog({
                   selected
                     ? 'border-primary bg-primary-tint'
                     : 'border-line bg-surface hover:bg-canvas',
-                  submitting && 'cursor-not-allowed opacity-70',
+                  (submitting || locked) && 'cursor-not-allowed opacity-70',
                 )}
               >
                 <input
@@ -258,7 +303,7 @@ export function AdjustStockDialog({
                   name="stock-adjustment-direction"
                   value={option.id}
                   checked={selected}
-                  disabled={submitting}
+                  disabled={submitting || locked}
                   tabIndex={selected ? 0 : -1}
                   onChange={() => selectDirection(option.id)}
                   className="sr-only"
@@ -289,7 +334,7 @@ export function AdjustStockDialog({
         autoComplete="off"
         placeholder="0"
         value={quantityText}
-        disabled={submitting}
+        disabled={submitting || locked}
         onChange={(event) => {
           setQuantityText(event.target.value);
           setServerFieldError(null);
@@ -298,6 +343,22 @@ export function AdjustStockDialog({
         onBlur={() => setTouched(true)}
         helper="Number of units for this change."
         error={quantityError}
+      />
+
+      {/* Reason input (recorded in append-only InventoryLedger) */}
+      <Input
+        id="adjust-stock-reason"
+        label="Reason"
+        type="text"
+        maxLength={500}
+        placeholder="e.g. Warehouse restock or damaged unit count"
+        value={reasonText}
+        disabled={submitting || locked}
+        onChange={(event) => {
+          setReasonText(event.target.value);
+          setSubmitAlert(null);
+        }}
+        helper="Recorded in the stock ledger. Defaults to Manual stock increase/decrease if left blank."
       />
 
       {/* Live proposed change box */}

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   businessPlanLabel,
   businessRoleLabel,
+  businessStatusLabel,
   businessTypeLabel,
   listBusinesses,
 } from './businessesApi';
@@ -34,7 +35,7 @@ function stubFetch(
 }
 
 describe('business switcher data adapter', () => {
-  it('normalizes the real GET /businesses membership, status, and subscription response', async () => {
+  it('preserves backend enum values verbatim instead of collapsing unknown types, statuses, or roles', async () => {
     const { calls } = stubFetch(200, {
       data: [
         {
@@ -57,7 +58,19 @@ describe('business switcher data adapter', () => {
             { userId: 'other', role: 'OWNER' },
           ],
         },
-        { id: 'biz-3', name: 'No Membership', type: 'RETAILER' },
+        {
+          id: 'biz-3',
+          name: 'Pending Legacy Biz',
+          type: 'ENTERPRISE',
+          status: 'PENDING',
+          memberships: [{ userId: 'user-1', role: 'ADMIN' }],
+        },
+        {
+          id: 'biz-4',
+          name: 'Entrepreneur Store',
+          type: 'ENTREPRENEUR',
+          status: 'DRAFT',
+        },
       ],
     });
     const rows = await listBusinesses('user-1');
@@ -82,10 +95,18 @@ describe('business switcher data adapter', () => {
       },
       {
         id: 'biz-3',
-        name: 'No Membership',
-        type: 'RETAILER',
-        status: 'ACTIVE',
-        role: 'STAFF',
+        name: 'Pending Legacy Biz',
+        type: 'ENTERPRISE',
+        status: 'PENDING',
+        role: 'ADMIN',
+        plan: null,
+      },
+      {
+        id: 'biz-4',
+        name: 'Entrepreneur Store',
+        type: 'ENTREPRENEUR',
+        status: 'DRAFT',
+        role: 'UNKNOWN',
         plan: null,
       },
     ]);
@@ -113,11 +134,18 @@ describe('business switcher data adapter', () => {
     expect((caught as ApiError).message).not.toContain('<!DOCTYPE html>');
   });
 
-  it('labels types, roles, and subscription plans for the menu secondary line', () => {
+  it('labels types, statuses, roles, and subscription plans for the menu secondary line', () => {
     expect(businessTypeLabel('SUPPLIER')).toBe('Supplier');
     expect(businessTypeLabel('RETAILER')).toBe('Retailer');
+    expect(businessTypeLabel('ENTERPRISE')).toBe('Enterprise');
+    expect(businessTypeLabel('ENTREPRENEUR')).toBe('Entrepreneur');
+    expect(businessStatusLabel('ACTIVE')).toBe('Active');
+    expect(businessStatusLabel('SUSPENDED')).toBe('Suspended');
+    expect(businessStatusLabel('PENDING')).toBe('Pending');
+    expect(businessStatusLabel('DRAFT')).toBe('Draft');
     expect(businessRoleLabel('OWNER')).toBe('Owner');
     expect(businessRoleLabel('MANAGER')).toBe('Manager');
+    expect(businessRoleLabel('ADMIN')).toBe('Admin');
     expect(businessRoleLabel('STAFF')).toBe('Staff');
     expect(businessPlanLabel('ENTERPRISE')).toBe('Enterprise');
     expect(businessPlanLabel('ENTERPRISE_PLUS')).toBe('Enterprise Plus');

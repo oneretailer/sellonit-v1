@@ -12,6 +12,13 @@ describe('workspace API error presentation', () => {
     ['BUSINESS_SUSPENDED', 'access', false],
     ['SUPPLIER_NOT_APPROVED', 'access', false],
     ['DEFAULT_WAREHOUSE_REQUIRED', 'validation', false],
+    ['WAREHOUSE_REQUIRED', 'validation', false],
+    ['INVENTORY_SUSPENDED', 'access', false],
+    ['WAREHOUSE_SUSPENDED', 'access', false],
+    ['INVENTORY_UNAVAILABLE', 'conflict', false],
+    ['IMPORT_QUEUE_UNAVAILABLE', 'network', true],
+    ['CSV_INVALID_HEADER', 'validation', false],
+    ['CSV_FILE_TOO_LARGE', 'validation', false],
     ['NOT_FOUND', 'missing', false],
     [ENDPOINT_NOT_IMPLEMENTED_CODE, 'missing', false],
     ['VALIDATION_ERROR', 'validation', true],
@@ -20,6 +27,8 @@ describe('workspace API error presentation', () => {
     ['PROFILE_REQUIRED', 'validation', true],
     ['INVALID_STATE_TRANSITION', 'conflict', false],
     ['DUPLICATE_SKU', 'validation', true],
+    ['DUPLICATE_SUPPLIER_SKU', 'validation', true],
+    ['DUPLICATE_WAREHOUSE_CODE', 'validation', true],
     ['LIMIT_REACHED', 'access', false],
   ] as const)('maps %s to a stable %s presentation', (code, kind, retryable) => {
     expect(presentError(new ApiError(400, code, 'Server message'))).toMatchObject({

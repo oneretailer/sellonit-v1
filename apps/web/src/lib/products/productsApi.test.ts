@@ -34,7 +34,8 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
                 description: 'Breathable',
                 category: 'Tops',
                 defaultVariant: {
-                  sku: 'LIN-001',
+                  sku: 'SLN-LIN-001',
+                  supplierSku: 'LIN-001',
                   basePriceKobo: 450000,
                 },
                 status: 'PUBLISHED',
@@ -50,7 +51,8 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
                 description: '',
                 category: 'Outerwear',
                 defaultVariant: {
-                  sku: 'JKT-009',
+                  sku: 'SLN-JKT-009',
+                  supplierSku: null,
                   basePriceKobo: 1200000,
                 },
                 status: 'ARCHIVED',
@@ -72,7 +74,8 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
     expect(calls[0]?.headers.get(ACTIVE_BUSINESS_HEADER)).toBe('biz-supplier-1');
     expect(result.data[0]).toMatchObject({
       id: 'prod-1',
-      sku: 'LIN-001',
+      sku: 'SLN-LIN-001',
+      supplierSku: 'LIN-001',
       wholesalePrice: 450000,
       stockQuantity: null,
       status: 'published',
@@ -80,6 +83,8 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
     });
     expect(result.data[1]).toMatchObject({
       id: 'prod-2',
+      sku: 'SLN-JKT-009',
+      supplierSku: null,
       status: 'archived',
       pricingRule: { maxMarkupKobo: 300000 },
     });
@@ -138,7 +143,7 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
 
     await productsApi.update('prod-99', {
       name: 'Cotton Polo Updated',
-      sku: 'POLO-01',
+      sku: '   ',
       wholesalePrice: 800000,
     });
     expect(requests[1]).toEqual({
@@ -147,7 +152,7 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
       body: {
         businessId: 'biz-supplier-1',
         name: 'Cotton Polo Updated',
-        defaultVariant: { supplierSku: 'POLO-01', basePriceKobo: 800000 },
+        defaultVariant: { supplierSku: null, basePriceKobo: 800000 },
       },
     });
 

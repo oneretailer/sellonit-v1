@@ -11,7 +11,9 @@ import {
   productsApi,
 } from '@/lib/products/productsApi';
 import { ApiError, ENDPOINT_NOT_IMPLEMENTED_CODE } from '@/lib/api-client';
+import { warehousesApi } from '@/lib/inventory/warehousesApi';
 import type { Product } from '@/lib/products/types';
+import type { SupplierProfileStatus } from '@/lib/supplier/supplierProfileApi';
 
 vi.mock('next/navigation', async () => (await import('./testState')).navigationMockFactory());
 vi.mock('@/lib/business/BusinessProvider', async () =>
@@ -268,17 +270,24 @@ describe('add product form', () => {
   });
 });
 
-describe('product form (PR #18 strict live contract)', () => {
+describe('product form (live WorkspaceProduct contract)', () => {
   beforeEach(() => {
     vi.spyOn(productsApi, 'getCapabilities').mockReturnValue(LIVE_CATALOGUE_CAPABILITIES);
   });
 
-  it('uses text Category input without calling /categories, disables stock & photos, requires SKU+price on draft, and publishes without photos', async () => {
+  it('uses text Category input, optional Supplier SKU, Maximum retail markup, and publishes without photos', async () => {
     const userEventSession = userEvent.setup();
     const categoriesSpy = vi.spyOn(productsApi, 'getCategories');
     const create = vi
       .spyOn(productsApi, 'create')
       .mockResolvedValue(savedProduct({ stockQuantity: null, category: 'Tops' }));
+    const updatePricingRule = vi.spyOn(productsApi, 'updatePricingRule').mockResolvedValue(
+      savedProduct({
+        stockQuantity: null,
+        category: 'Tops',
+        pricingRule: { maxMarkupKobo: 250000 },
+      }),
+    );
     const publish = vi
       .spyOn(productsApi, 'publish')
       .mockResolvedValue(savedProduct({ status: 'published', stockQuantity: null }));
@@ -288,17 +297,18 @@ describe('product form (PR #18 strict live contract)', () => {
     expect(screen.getByLabelText(/Stock quantity/)).toHaveProperty('disabled', true);
     expect(screen.getByLabelText('Upload product photos')).toHaveProperty('disabled', true);
 
-    // Draft requires SKU and positive price on PR #18.
+    // Draft requires positive price, while Supplier SKU is optional.
     await userEventSession.type(screen.getByLabelText(/Product name/), 'Cotton polo shirt');
     await userEventSession.click(screen.getByRole('button', { name: 'Save draft' }));
-    expect(screen.getByText('Enter a SKU.')).toBeTruthy();
+    expect(screen.queryByText('Enter a SKU.')).toBeNull();
     expect(screen.getByText('Enter a wholesale price.')).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
 
-    // Fill category text, SKU, and price, then publish without photos/stock.
+    // Fill category text, optional Supplier SKU, wholesale price, and maximum retail markup.
     await userEventSession.type(screen.getByLabelText(/Category/), 'Tops');
-    await userEventSession.type(screen.getByLabelText(/^SKU/), 'SF-PS-022');
+    await userEventSession.type(screen.getByLabelText(/Supplier SKU/), 'SF-PS-022');
     await userEventSession.type(screen.getByLabelText(/Wholesale price/), '7500');
+    await userEventSession.type(screen.getByLabelText(/Maximum retail markup/), '2500');
     await userEventSession.click(screen.getByRole('button', { name: 'Publish product' }));
     const confirmDialog = await screen.findByRole('dialog');
     await userEventSession.click(within(confirmDialog).getByRole('button', { name: 'Publish' }));
@@ -310,10 +320,68 @@ describe('product form (PR #18 strict live contract)', () => {
           category: 'Tops',
           sku: 'SF-PS-022',
           wholesalePrice: 750000,
+          maxMarkupKobo: 250000,
         }),
       ),
     );
+    await waitFor(() => expect(updatePricingRule).toHaveBeenCalledWith('prod-1', 250000));
     await waitFor(() => expect(publish).toHaveBeenCalledWith('prod-1'));
+  });
+
+  it('populates Supplier SKU from product.supplierSku on edit instead of overwriting with platform SLN SKU', async () => {
+    const userEventSession = userEvent.setup();
+    vi.spyOn(productsApi, 'get').mockResolvedValue(
+      savedProduct({
+        id: 'prod-edit-1',
+        sku: 'SLN-9B8A-0001',
+        supplierSku: 'OWN-POLO-1',
+        status: 'published',
+        stockQuantity: null,
+        pricingRule: { maxMarkupKobo: 150000 },
+      }),
+    );
+    const update = vi.spyOn(productsApi, 'update').mockResolvedValue(
+      savedProduct({
+        id: 'prod-edit-1',
+        sku: 'SLN-9B8A-0001',
+        supplierSku: 'OWN-POLO-1',
+        status: 'published',
+        stockQuantity: null,
+      }),
+    );
+    const updatePricingRule = vi.spyOn(productsApi, 'updatePricingRule').mockResolvedValue(
+      savedProduct({
+        id: 'prod-edit-1',
+        sku: 'SLN-9B8A-0001',
+        supplierSku: 'OWN-POLO-1',
+        status: 'published',
+        stockQuantity: null,
+        pricingRule: { maxMarkupKobo: null },
+      }),
+    );
+
+    renderProducts(<ProductFormPage productId="prod-edit-1" />);
+    const supplierSkuInput = await screen.findByLabelText<HTMLInputElement>(/Supplier SKU/);
+    expect(supplierSkuInput.value).toBe('OWN-POLO-1');
+    expect(screen.getByText(/Platform SKU: SLN-9B8A-0001/)).toBeTruthy();
+
+    // Clear the maximum retail markup cap and save changes -> supplierSku stays OWN-POLO-1, markup resets to null.
+    const markupInput = screen.getByLabelText<HTMLInputElement>(/Maximum retail markup/);
+    expect(markupInput.value).toContain('1,500');
+    await userEventSession.clear(markupInput);
+    await userEventSession.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        'prod-edit-1',
+        expect.objectContaining({
+          sku: 'OWN-POLO-1',
+          wholesalePrice: 750000,
+          maxMarkupKobo: null,
+        }),
+      ),
+    );
+    await waitFor(() => expect(updatePricingRule).toHaveBeenCalledWith('prod-edit-1', null));
   });
 
   it('preserves saved draft state and surfaces actionable alert when publish fails with SUPPLIER_NOT_APPROVED', async () => {
@@ -330,7 +398,7 @@ describe('product form (PR #18 strict live contract)', () => {
     renderProducts(<ProductFormPage />);
     await userEventSession.type(screen.getByLabelText(/Product name/), 'Cotton polo shirt');
     await userEventSession.type(screen.getByLabelText(/Category/), 'Tops');
-    await userEventSession.type(screen.getByLabelText(/^SKU/), 'SF-PS-022');
+    await userEventSession.type(screen.getByLabelText(/Supplier SKU/), 'SF-PS-022');
     await userEventSession.type(screen.getByLabelText(/Wholesale price/), '7500');
     await userEventSession.click(screen.getByRole('button', { name: 'Publish product' }));
     const confirmDialog = await screen.findByRole('dialog');
@@ -353,5 +421,82 @@ describe('product form (PR #18 strict live contract)', () => {
     ).toBeTruthy();
     expect(screen.getByLabelText(/Product name/)).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true);
+  });
+
+  it('disables Publish product pre-flight with a clear reason when supplier is unapproved or default warehouse is inactive, while keeping Save draft enabled', async () => {
+    const userEventSession = userEvent.setup();
+    const createSpy = vi
+      .spyOn(productsApi, 'create')
+      .mockResolvedValue(savedProduct({ status: 'draft', stockQuantity: null }));
+    const publishSpy = vi.spyOn(productsApi, 'publish');
+
+    let profileStatus: SupplierProfileStatus = 'PENDING_REVIEW';
+    vi.stubGlobal('fetch', (url: string) => {
+      if (String(url).includes('/profile')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ data: { businessId: 'biz-1', status: profileStatus } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${String(url)}`));
+    });
+    vi.spyOn(warehousesApi, 'list').mockResolvedValueOnce([
+      {
+        id: 'wh-main-1',
+        businessId: 'biz-1',
+        name: 'MAIN',
+        code: 'MAIN',
+        address: null,
+        state: 'Lagos',
+        isDefault: true,
+        status: 'ACTIVE',
+        statusReason: null,
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+
+    // 1. Unapproved supplier -> Publish product disabled with reason; Save draft still works.
+    const unapprovedView = renderProducts(<ProductFormPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Supplier profile must be approved before publishing. You can still save a draft.',
+        ),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole('button', { name: 'Publish product' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', false);
+
+    await userEventSession.type(screen.getByLabelText(/Product name/), 'Cotton polo shirt');
+    await userEventSession.type(screen.getByLabelText(/Category/), 'Tops');
+    await userEventSession.type(screen.getByLabelText(/Wholesale price/), '7500');
+    await userEventSession.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(publishSpy).not.toHaveBeenCalled();
+    unapprovedView.unmount();
+
+    // 2. Approved supplier, but no active default warehouse -> Publish product disabled with warehouse reason.
+    profileStatus = 'APPROVED';
+    vi.spyOn(warehousesApi, 'list').mockResolvedValueOnce([]);
+    renderProducts(<ProductFormPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'An active default MAIN warehouse is required before publishing. You can still save a draft.',
+        ),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole('button', { name: 'Publish product' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', false);
+    vi.unstubAllGlobals();
   });
 });
