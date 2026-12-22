@@ -153,24 +153,21 @@ describe('server field errors', () => {
   });
 });
 
-describe('PR #18 live catalogue validation (no photos/stock, variant required on draft)', () => {
+describe('live catalogue validation (photo required on publish, no stock, variant required on draft)', () => {
   const liveOptions = validationOptionsForCapabilities(LIVE_CATALOGUE_CAPABILITIES);
 
-  it('accepts publish without photos or stock when name, category, SKU, and price > 0 are provided', () => {
-    expect(
-      validateProduct(
-        {
-          ...EMPTY_PRODUCT_VALUES,
-          name: 'Cotton polo shirt',
-          category: 'Apparel',
-          sku: 'POLO-001',
-          wholesalePrice: '7500',
-        },
-        0,
-        'publish',
-        liveOptions,
-      ),
-    ).toEqual({});
+  it('requires a photo to publish but does not require stock', () => {
+    const values = {
+      ...EMPTY_PRODUCT_VALUES,
+      name: 'Cotton polo shirt',
+      category: 'Apparel',
+      sku: 'POLO-001',
+      wholesalePrice: '7500',
+    };
+    expect(validateProduct(values, 0, 'publish', liveOptions)).toEqual({
+      images: PRODUCT_ERROR_MESSAGES.images,
+    });
+    expect(validateProduct(values, 1, 'publish', liveOptions)).toEqual({});
   });
 
   it('requires SKU and positive price even when saving a draft on PR #18', () => {

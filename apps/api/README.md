@@ -23,9 +23,12 @@ platform.
   PostgreSQL transactions and lock the supplier profile row.
 - **Supplier catalogue:** product creation with server-generated, business-unique
   SKUs, optional supplier-owned product codes, paginated search, pricing-rule
-  configuration in Nigerian kobo, and guarded product publishing. Publishing
-  requires an approved supplier, a valid priced variant, and a default
-  warehouse. Publishing is recorded in the audit log.
+  configuration in Nigerian kobo, R2-backed product images, and guarded product
+  publishing. Images are JPEG/PNG files up to 5 MB, with up to 8 images per
+  product; publishing requires an approved supplier, a valid priced variant,
+  at least one image, and a default warehouse. Products can be archived and
+  restored without deleting their product, variant, stock, or ledger history.
+  Publishing and archive/restore transitions are recorded in the audit log.
 - **Supplier warehouses and stock:** every business receives a default `MAIN`
   warehouse; the warehouse migration backfills existing businesses. Warehouses
   have business-unique codes, optional addresses and states, and can be
@@ -61,7 +64,7 @@ All routes are mounted under `/api/v1`.
 | Businesses         | `GET /businesses`, `POST /businesses`                                                                                                                                                                                                                                                                                               | Authenticated user's business memberships                                                                   |
 | Supplier profile   | `GET/PUT /supplier/profile`, `POST /supplier/profile/submit`; also available under `/supplier/:businessId/profile` and `/supplier/:businessId/profile/submit`                                                                                                                                                                       | Supplier membership required                                                                                |
 | Supplier analytics | `GET /supplier/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD`; also available under `/supplier/:businessId/analytics`                                                                                                                                                                                                                     | Supplier owner/manager; active Enterprise or Enterprise Plus subscription                                   |
-| Supplier products  | `GET/POST /supplier/products`, `GET/PATCH /supplier/products/:id`, `PUT /supplier/products/:id/pricing-rule`, `POST /supplier/products/:productId/publish`                                                                                                                                                                          | Requires `X-Business-Id` (or request `businessId` where supported) and product/pricing permissions          |
+| Supplier products  | `GET/POST /supplier/products`, `GET/PATCH /supplier/products/:id`, `PUT /supplier/products/:id/pricing-rule`, `POST /supplier/products/:id/{archive,restore}`, `POST /supplier/products/:productId/publish`, `POST /supplier/uploads/product-images`, `DELETE /supplier/uploads/product-images/:imageId`                            | Requires `X-Business-Id` (or request `businessId` where supported) and product/pricing permissions          |
 | Warehouses         | `GET/POST /supplier/warehouses`, `PATCH /supplier/warehouses/:warehouseId`, `POST .../:warehouseId/{suspend,activate}`                                                                                                                                                                                                              | Plan-limited active warehouses; `MAIN` is default and cannot be suspended                                   |
 | Inventory          | `GET /supplier/inventory`, `POST /supplier/inventory/adjustments`, `GET /supplier/inventory/:variantId/ledger`, `POST /supplier/inventory/import`, `GET /supplier/inventory/imports/:jobId`                                                                                                                                         | CSV uploads return `202`; BullMQ worker sets absolute counts in 200-row transactions and reports row errors |
 | Admin              | `GET /admin/suppliers`, `GET /admin/suppliers/:id`, `POST /admin/suppliers/:id/{approve,reject,suspend,reinstate}`, `POST /admin/businesses/:id/subscription/change`                                                                                                                                                                | Requires the corresponding admin read/write permission                                                      |
@@ -99,6 +102,13 @@ the repository root). Docker Compose shares a volume between the API and worker.
 For production, set `IMPORT_STORAGE_DRIVER=s3` and configure the `IMPORT_S3_*`
 environment variables; an S3-compatible endpoint can be supplied for MinIO or
 other compatible object stores.
+
+Supplier product images use Cloudflare R2 through its S3-compatible API. Create
+a bucket and a bucket-scoped Object Read & Write token, then set
+`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and
+`R2_PUBLIC_BASE_URL` in the API environment. The public base URL should be an
+HTTPS custom domain in production; uploaded images are read directly from that
+public URL. Never commit the credentials or put them in the frontend.
 
 ## Resume-ready summary
 

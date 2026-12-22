@@ -2042,6 +2042,74 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/ValidationError'}
 
+  /supplier/uploads/product-images:
+    post:
+      tags: [Frontend Workspace]
+      summary: Upload a supplier product image
+      description: Requires product:write and ownership of an active supplier business. Accepts one JPG or PNG up to 5 MB and stores it in the configured Cloudflare R2 bucket. The returned URL is publicly readable for product catalogue display.
+      x-contract-status: IMPLEMENTED
+      parameters:
+        - {$ref: '#/components/parameters/BusinessIdHeader'}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                businessId: {type: string, format: uuid}
+                file: {type: string, format: binary}
+      responses:
+        '201':
+          description: Uploaded image
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/UploadedProductImage'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413':
+          description: Image exceeds the 5 MB limit
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /supplier/uploads/product-images/{imageId}:
+    parameters:
+      - name: imageId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    delete:
+      tags: [Frontend Workspace]
+      summary: Remove an unassigned supplier product image
+      description: Requires product:write and ownership of the supplier business. Soft-deletes the image metadata and removes the R2 object; images attached to products must first be removed from that product.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Image removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: 'null'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
   /supplier/products:
     get:
       tags: [Frontend Workspace]
@@ -2431,6 +2499,47 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '422': {$ref: '#/components/responses/ValidationError'}
 
+  /supplier/products/{id}/archive:
+    parameters:
+      - {$ref: '#/components/parameters/WorkspaceResourceId'}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    post:
+      tags: [Frontend Workspace]
+      summary: Archive a supplier product
+      description: Requires product:write and ownership of the supplier business. Archiving changes the product status to ARCHIVED, saves its previous status for restoration, retains its variants, pricing, stock, and ledger history, and records an audit event. Repeated requests are safe and do not create duplicate events.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Archived product
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiResponseWorkspaceProduct'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+
+  /supplier/products/{id}/restore:
+    parameters:
+      - {$ref: '#/components/parameters/WorkspaceResourceId'}
+      - {$ref: '#/components/parameters/BusinessIdHeader'}
+    post:
+      tags: [Frontend Workspace]
+      summary: Restore an archived supplier product
+      description: Requires product:write and ownership of the supplier business. Restores the product to the status it had before archiving and records an audit event. Repeated requests are safe.
+      x-contract-status: IMPLEMENTED
+      responses:
+        '200':
+          description: Restored product
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiResponseWorkspaceProduct'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+
   /supplier/products/{id}/pricing-rule:
     parameters:
       - {$ref: '#/components/parameters/WorkspaceResourceId'}
@@ -2438,7 +2547,7 @@ paths:
     put:
       tags: [Frontend Workspace]
       summary: Replace the maximum markup rule
-      description: Requires pricing:set and ownership of the supplier business. null means no ceiling; zero means fixed base price; a positive integer is the maximum markup in kobo. Provide businessId in the body or X-Business-Id header.
+      description: Requires pricing:set and ownership of the supplier business. Archived products are immutable. null means no ceiling; zero means fixed base price; a positive integer is the maximum markup in kobo. Provide businessId in the body or X-Business-Id header.
       x-contract-status: IMPLEMENTED
       requestBody:
         required: true
@@ -2465,7 +2574,7 @@ paths:
     post:
       tags: [Frontend Workspace]
       summary: Publish a supplier product
-      description: Requires product:write and ownership of the supplier business. The supplier must be approved, the product must be DRAFT, a priced SKU variant and a default warehouse must exist.
+      description: Requires product:write and ownership of the supplier business. The supplier must be approved, the product must be DRAFT, at least one product image, a priced SKU variant, and a default warehouse must exist.
       x-contract-status: IMPLEMENTED
       requestBody:
         required: false
@@ -2827,10 +2936,19 @@ components:
       required: [maxMarkupKobo]
       properties:
         maxMarkupKobo: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}
+    WorkspaceProductImage:
+      type: object
+      required: [id, url]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string, format: uri}
+    UploadedProductImage:
+      allOf:
+        - {$ref: '#/components/schemas/WorkspaceProductImage'}
     WorkspaceProduct:
       type: object
-      description: Product in the selected supplier business with its single default variant.
-      required: [id, businessId, name, description, category, defaultVariant, status, pricingRule, publishedAt, createdAt, updatedAt]
+      description: Product in the selected supplier business with its single default variant and ordered product images.
+      required: [id, businessId, name, description, category, defaultVariant, status, pricingRule, images, publishedAt, createdAt, updatedAt]
       properties:
         id: {type: string, format: uuid}
         businessId: {type: string, format: uuid}
@@ -2840,12 +2958,15 @@ components:
         defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariant'}
         status: {$ref: '#/components/schemas/ProductStatus'}
         pricingRule: {$ref: '#/components/schemas/MaximumMarkupPricingRule'}
+        images:
+          type: array
+          items: {$ref: '#/components/schemas/WorkspaceProductImage'}
         publishedAt: {type: [string, 'null'], format: date-time}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
     CreateWorkspaceProductRequest:
       type: object
-      description: The business is supplied as businessId or X-Business-Id. Sellonit generates the variant SKU and assigns DRAFT status and an uncapped pricing rule.
+      description: The business is supplied as businessId or X-Business-Id. Sellonit generates the variant SKU and assigns DRAFT status and an uncapped pricing rule. imageIds may reference up to 8 images uploaded for this business.
       required: [name, defaultVariant]
       properties:
         businessId: {type: string, format: uuid}
@@ -2853,15 +2974,25 @@ components:
         description: {type: string}
         category: {type: string}
         defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariantRequest'}
+        imageIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: {type: string, format: uuid}
     UpdateWorkspaceProductRequest:
       type: object
-      description: The business is supplied as businessId or X-Business-Id; SKU is system-generated and immutable. Archived products cannot be updated.
+      description: The business is supplied as businessId or X-Business-Id; SKU is system-generated and immutable. Archived products cannot be updated. imageIds replaces the product's ordered image list.
       properties:
         businessId: {type: string, format: uuid}
         name: {type: string, minLength: 1}
         description: {type: string}
         category: {type: string}
         defaultVariant: {$ref: '#/components/schemas/WorkspaceDefaultVariantRequest'}
+        imageIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: {type: string, format: uuid}
     SetMaximumMarkupRequest:
       type: object
       description: The business is supplied as businessId or X-Business-Id. Values are whole kobo.
@@ -4340,6 +4471,11 @@ components:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     Conflict:
       description: State or concurrency conflict
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    InternalError:
+      description: Unexpected server or storage failure
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}

@@ -46,6 +46,7 @@ export async function publishProductHandler(req: Request, res: Response): Promis
         include: {
           variants: true,
           pricingRule: true,
+          images: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
           business: { include: { supplierProfile: true } },
         },
       });
@@ -76,6 +77,13 @@ export async function publishProductHandler(req: Request, res: Response): Promis
           422,
         );
       }
+      if (product.images.length === 0) {
+        throw new AuthError(
+          'PRODUCT_IMAGE_REQUIRED',
+          'Add at least one product image before publishing',
+          422,
+        );
+      }
 
       const warehouse = await transaction.warehouse.findFirst({
         where: { businessId: requestedBusinessId, isDefault: true },
@@ -99,7 +107,11 @@ export async function publishProductHandler(req: Request, res: Response): Promis
       const published = await transaction.product.update({
         where: { id: product.id },
         data: { status: 'PUBLISHED', publishedAt: new Date() },
-        include: { variants: true, pricingRule: true },
+        include: {
+          variants: true,
+          pricingRule: true,
+          images: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
+        },
       });
       await transaction.auditLog.create({
         data: {

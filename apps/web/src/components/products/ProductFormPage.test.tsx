@@ -273,7 +273,7 @@ describe('product form (PR #18 strict live contract)', () => {
     vi.spyOn(productsApi, 'getCapabilities').mockReturnValue(LIVE_CATALOGUE_CAPABILITIES);
   });
 
-  it('uses text Category input without calling /categories, disables stock & photos, requires SKU+price on draft, and publishes without photos', async () => {
+  it('uses text Category input without calling /categories, enables photos, requires SKU+price on draft, and publishes with a photo', async () => {
     const userEventSession = userEvent.setup();
     const categoriesSpy = vi.spyOn(productsApi, 'getCategories');
     const create = vi
@@ -282,11 +282,15 @@ describe('product form (PR #18 strict live contract)', () => {
     const publish = vi
       .spyOn(productsApi, 'publish')
       .mockResolvedValue(savedProduct({ status: 'published', stockQuantity: null }));
+    vi.spyOn(productsApi, 'uploadImage').mockResolvedValue({
+      id: 'img-1',
+      url: 'https://cdn.example/polo.jpg',
+    });
 
     renderProducts(<ProductFormPage />);
     expect(categoriesSpy).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/Stock quantity/)).toHaveProperty('disabled', true);
-    expect(screen.getByLabelText('Upload product photos')).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText('Upload product photos')).toHaveProperty('disabled', false);
 
     // Draft requires SKU and positive price on PR #18.
     await userEventSession.type(screen.getByLabelText(/Product name/), 'Cotton polo shirt');
@@ -295,10 +299,15 @@ describe('product form (PR #18 strict live contract)', () => {
     expect(screen.getByText('Enter a wholesale price.')).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
 
-    // Fill category text, SKU, and price, then publish without photos/stock.
+    // Fill category text, SKU, price, and upload a photo before publishing.
     await userEventSession.type(screen.getByLabelText(/Category/), 'Tops');
     await userEventSession.type(screen.getByLabelText(/^SKU/), 'SF-PS-022');
     await userEventSession.type(screen.getByLabelText(/Wholesale price/), '7500');
+    await userEventSession.upload(
+      screen.getByLabelText('Upload product photos'),
+      new File(['photo'], 'polo.png', { type: 'image/png' }),
+    );
+    await screen.findByText('Main photo');
     await userEventSession.click(screen.getByRole('button', { name: 'Publish product' }));
     const confirmDialog = await screen.findByRole('dialog');
     await userEventSession.click(within(confirmDialog).getByRole('button', { name: 'Publish' }));
@@ -310,6 +319,7 @@ describe('product form (PR #18 strict live contract)', () => {
           category: 'Tops',
           sku: 'SF-PS-022',
           wholesalePrice: 750000,
+          imageIds: ['img-1'],
         }),
       ),
     );
@@ -319,6 +329,10 @@ describe('product form (PR #18 strict live contract)', () => {
   it('preserves saved draft state and surfaces actionable alert when publish fails with SUPPLIER_NOT_APPROVED', async () => {
     const userEventSession = userEvent.setup();
     vi.spyOn(productsApi, 'create').mockResolvedValue(savedProduct({ stockQuantity: null }));
+    vi.spyOn(productsApi, 'uploadImage').mockResolvedValue({
+      id: 'img-1',
+      url: 'https://cdn.example/polo.jpg',
+    });
     vi.spyOn(productsApi, 'publish').mockRejectedValue(
       new ApiError(
         403,
@@ -332,6 +346,11 @@ describe('product form (PR #18 strict live contract)', () => {
     await userEventSession.type(screen.getByLabelText(/Category/), 'Tops');
     await userEventSession.type(screen.getByLabelText(/^SKU/), 'SF-PS-022');
     await userEventSession.type(screen.getByLabelText(/Wholesale price/), '7500');
+    await userEventSession.upload(
+      screen.getByLabelText('Upload product photos'),
+      new File(['photo'], 'polo.png', { type: 'image/png' }),
+    );
+    await screen.findByText('Main photo');
     await userEventSession.click(screen.getByRole('button', { name: 'Publish product' }));
     const confirmDialog = await screen.findByRole('dialog');
     await userEventSession.click(within(confirmDialog).getByRole('button', { name: 'Publish' }));

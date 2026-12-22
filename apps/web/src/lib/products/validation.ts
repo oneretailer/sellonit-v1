@@ -3,9 +3,10 @@
  * Money/stock text is validated here and converted to kobo/integers exactly
  * once when building the payload.
  *
- * Supports capability-aware rules (`ValidateProductOptions`) so live PR #18
- * (`WorkspaceProduct` contract: no photos/stock, `defaultVariant.{sku,basePriceKobo}`
- * required even on drafts) and full mock capabilities share one validator.
+ * Supports capability-aware rules (`ValidateProductOptions`) so live catalogue
+ * capabilities (photos required to publish, no stock field, and
+ * `defaultVariant.{sku,basePriceKobo}` required even on drafts) and full mock
+ * capabilities share one validator.
  */
 import type { ApiError } from '@/lib/api-client';
 import { nairaToKobo } from '@/lib/money';
