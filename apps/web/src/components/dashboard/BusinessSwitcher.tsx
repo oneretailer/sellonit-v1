@@ -14,6 +14,7 @@ import { useBusiness } from '@/lib/business/BusinessProvider';
 import {
   businessPlanLabel,
   businessRoleLabel,
+  businessStatusLabel,
   businessTypeLabel,
 } from '@/lib/business/businessesApi';
 import { useOptionalNavigationGuard } from '@/components/workspace/NavigationGuard';
@@ -180,7 +181,9 @@ export function BusinessSwitcher() {
                           {businessPlanLabel(business.plan)
                             ? ` · ${businessPlanLabel(business.plan)}`
                             : ''}
-                          {business.status === 'SUSPENDED' ? ' · Suspended' : ''}
+                          {business.status !== 'ACTIVE'
+                            ? ` · ${businessStatusLabel(business.status)}`
+                            : ''}
                         </span>
                       </span>
                       {active ? (

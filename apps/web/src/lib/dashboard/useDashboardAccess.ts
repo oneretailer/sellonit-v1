@@ -24,7 +24,7 @@ export function useDashboardAccess(permission?: BusinessPermission): DashboardAc
   else if (error) state = mapDashboardError(error);
   else if (businesses.length === 0) state = 'no-business';
   else if (
-    activeBusiness?.status === 'SUSPENDED' ||
+    (activeBusiness && activeBusiness.status !== 'ACTIVE') ||
     (activeBusiness && activeBusiness.type !== 'SUPPLIER')
   ) {
     state = 'business-unavailable';

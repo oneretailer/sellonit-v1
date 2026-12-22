@@ -50,6 +50,9 @@ function PermissionProbe() {
         catalogue:{String(can('product:read'))}/{String(can('product:write'))}/
         {String(can('pricing:set'))}
       </p>
+      <p>
+        inventory:{String(can('inventory:read'))}/{String(can('inventory:write'))}
+      </p>
     </div>
   );
 }
@@ -75,6 +78,7 @@ describe('BusinessProvider supplier_profile:write permission', () => {
     );
     await waitFor(() => expect(screen.getByText('OWNER:true')).toBeTruthy());
     expect(screen.getByText('catalogue:true/true/true')).toBeTruthy();
+    expect(screen.getByText('inventory:true/true')).toBeTruthy();
     ownerView.unmount();
 
     mocks.role = 'MANAGER';
@@ -87,6 +91,7 @@ describe('BusinessProvider supplier_profile:write permission', () => {
     );
     await waitFor(() => expect(screen.getByText('MANAGER:true')).toBeTruthy());
     expect(screen.getByText('catalogue:false/false/false')).toBeTruthy();
+    expect(screen.getByText('inventory:false/false')).toBeTruthy();
     managerView.unmount();
 
     mocks.role = 'STAFF';
@@ -99,5 +104,6 @@ describe('BusinessProvider supplier_profile:write permission', () => {
     );
     await waitFor(() => expect(screen.getByText('STAFF:false')).toBeTruthy());
     expect(screen.getByText('catalogue:false/false/false')).toBeTruthy();
+    expect(screen.getByText('inventory:false/false')).toBeTruthy();
   });
 });

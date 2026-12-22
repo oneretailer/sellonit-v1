@@ -12,6 +12,32 @@ import { ACTIVE_BUSINESS_HEADER, getActiveBusinessId } from '@/lib/business/acti
 
 export const API_BASE_PATH = '/api/v1';
 export const ENDPOINT_NOT_IMPLEMENTED_CODE = 'ENDPOINT_NOT_IMPLEMENTED';
+export const SESSION_EXPIRED_STORAGE_KEY = 'sellonit.auth.session-expired';
+
+const sessionExpiredListeners = new Set<() => void>();
+
+/**
+ * Subscribe to 401 session-expiry events from non-`/auth/*` API calls.
+ * Backend follow-up: `POST /auth/refresh` is not mounted yet, so an expired
+ * access token transitions the session to unauthenticated and redirects to login.
+ */
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+export function notifySessionExpired(): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(SESSION_EXPIRED_STORAGE_KEY, '1');
+    } catch {
+      // Ignore unavailable sessionStorage.
+    }
+  }
+  sessionExpiredListeners.forEach((listener) => listener());
+}
 
 /** A non-successful API response. `code` is the backend's stable error code. */
 export class ApiError extends Error {
@@ -133,8 +159,9 @@ export async function apiFetchResponse(path: string, init: RequestInit = {}): Pr
     const headers = new Headers(init.headers);
     if (init.body !== undefined && !headers.has('content-type'))
       headers.set('content-type', 'application/json');
-    // TODO(BE-004): Live backend supplier routes resolve tenancy via `:businessId`
-    // path/body; keep X-Business-Id attached for forward compatibility.
+    // Live PR #18/#20/#21 supplier routes (`products`, `warehouses`, `inventory`)
+    // resolve tenancy from `body.businessId ?? query.businessId ?? req.header('x-business-id')`,
+    // while `/supplier/:businessId/profile` uses the `:businessId` path param.
     const businessId = getActiveBusinessId();
     if (businessId && !headers.has(ACTIVE_BUSINESS_HEADER))
       headers.set(ACTIVE_BUSINESS_HEADER, businessId);
@@ -149,7 +176,11 @@ export async function apiFetchResponse(path: string, init: RequestInit = {}): Pr
   }
 
   if (!response.ok) {
-    throw await readErrorBody(response);
+    const error = await readErrorBody(response);
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      notifySessionExpired();
+    }
+    throw error;
   }
   return response;
 }

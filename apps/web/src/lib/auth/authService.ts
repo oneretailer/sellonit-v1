@@ -131,15 +131,15 @@ export class ResendUnavailableError extends Error {
 /* ── Request functions ─────────────────────────────────────────────────── */
 
 /**
- * POST /auth/logout — revokes the current session cookie.
- * TODO(BE-001): the route is documented in docs/openapi.yaml but not yet
- * mounted in auth.routes.ts. A 401 (already expired) is "nothing left to
- * revoke"; every other failure — including 404 while the endpoint is absent —
- * throws, because the HttpOnly cookie can only be cleared server-side.
+ * POST /auth/logout — revokes the current session and clears the HttpOnly cookie.
+ * A 401 (already expired) is "nothing left to revoke"; every other failure
+ * throws so the client does not fake a sign-out while the cookie remains active.
  */
 export async function logout(): Promise<void> {
   try {
-    await apiFetch<null>(AUTH_ENDPOINTS.logout, { method: 'POST' });
+    await apiFetch<{ data: { loggedOut: boolean } } | null>(AUTH_ENDPOINTS.logout, {
+      method: 'POST',
+    });
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return;
     throw error;

@@ -171,6 +171,9 @@ export function ProductDetailsDialog({
             <h3 className="text-lg font-semibold text-ink">{product.name}</h3>
             <p className="mt-1 text-[length:var(--text-ws-caption)] text-caption">
               {product.sku || '—'}
+              {product.supplierSku && product.supplierSku !== product.sku
+                ? ` · Supplier SKU: ${product.supplierSku}`
+                : ''}
             </p>
             {product.description.trim() ? (
               <p className="mt-3 text-[length:var(--text-ws-body)] leading-6 text-subtle">
@@ -195,6 +198,18 @@ export function ProductDetailsDialog({
                   {formatNaira(product.wholesalePrice)}
                 </dd>
               </div>
+              {product.pricingRule !== undefined ? (
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-[length:var(--text-ws-caption)] text-caption">
+                    Max retail markup
+                  </dt>
+                  <dd className="truncate text-[length:var(--text-ws-body)] font-medium text-ink">
+                    {product.pricingRule.maxMarkupKobo === null
+                      ? 'No cap'
+                      : formatNaira(product.pricingRule.maxMarkupKobo)}
+                  </dd>
+                </div>
+              ) : null}
               <div className="flex min-w-0 flex-col gap-1">
                 <dt className="text-[length:var(--text-ws-caption)] text-caption">Stock</dt>
                 <dd>

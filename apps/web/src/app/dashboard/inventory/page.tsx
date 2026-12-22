@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: 'Inventory' };
 
 export default function SupplierInventoryRoutePage() {
   return (
-    <DashboardFrame permission="inventory:read">
+    <DashboardFrame permission="product:read">
       <Suspense
         fallback={
           <div aria-busy="true" className="rounded-2xl border border-line bg-white">

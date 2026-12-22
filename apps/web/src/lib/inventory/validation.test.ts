@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ADJUSTMENT_QUANTITY } from './constants';
 import {
+  MAX_CSV_QUANTITY,
   QUANTITY_MAX_ERROR,
   QUANTITY_NUMERIC_ERROR,
+  buildInventoryCsvTemplate,
   formatProposedChange,
   parseInventoryCsv,
   validateStockAdjustment,
+  validateWarehouseForm,
 } from './validation';
 
 describe('validateStockAdjustment', () => {
@@ -149,40 +152,112 @@ describe('parseInventoryCsv', () => {
     ['SF-CT-001', 'Classic cotton tee'],
   ]);
 
-  it('parses valid CSV rows with a header', () => {
-    const csv = 'sku,quantity\nSF-LS-014,25\nSF-CT-001,0\n';
-    expect(parseInventoryCsv(csv, known)).toEqual({
-      validRows: [
-        { rowNumber: 2, sku: 'SF-LS-014', productName: 'Linen shirt', availableQuantity: 25 },
+  it('requires the PR #21 3-column header sku,warehouse_code,quantity', () => {
+    expect(parseInventoryCsv('sku,quantity\nSF-LS-014,25\n', known)).toEqual({
+      validRows: [],
+      errors: [
         {
-          rowNumber: 3,
-          sku: 'SF-CT-001',
-          productName: 'Classic cotton tee',
-          availableQuantity: 0,
+          rowNumber: 1,
+          sku: '—',
+          message: 'The first row must be: sku,warehouse_code,quantity.',
         },
       ],
-      errors: [],
     });
   });
 
-  it('flags unknown SKUs, duplicate SKUs, and invalid quantities', () => {
+  it('matches SKUs case-sensitively, allows up to 2,147,483,647, and lets later duplicate rows overwrite earlier ones', () => {
     const csv = [
-      'sku,available_quantity',
-      'SF-LS-014,10',
-      'SF-LS-014,20',
-      'SF-UNKNOWN,5',
-      'SF-CT-001,abc',
+      'sku,warehouse_code,quantity',
+      'SF-LS-014,MAIN,10',
+      'SF-LS-014,MAIN,20',
+      'sf-ls-014,MAIN,5',
+      `SF-CT-001,MAIN,${MAX_CSV_QUANTITY}`,
+      `SF-CT-001,ABJ,${MAX_CSV_QUANTITY + 1}`,
+      'SF-CT-001,LAG,abc',
     ].join('\n');
     const result = parseInventoryCsv(csv, known);
-    expect(result.validRows).toHaveLength(1);
-    expect(result.errors).toEqual([
-      { rowNumber: 3, sku: 'SF-LS-014', message: 'Duplicate SKU in this CSV file.' },
-      { rowNumber: 4, sku: 'SF-UNKNOWN', message: 'No product matches this SKU.' },
+    expect(result.validRows).toEqual([
+      {
+        rowNumber: 3,
+        sku: 'SF-LS-014',
+        warehouseCode: 'MAIN',
+        productName: 'Linen shirt',
+        availableQuantity: 20,
+      },
       {
         rowNumber: 5,
+        sku: 'SF-CT-001',
+        warehouseCode: 'MAIN',
+        productName: 'Classic cotton tee',
+        availableQuantity: MAX_CSV_QUANTITY,
+      },
+    ]);
+    expect(result.errors).toEqual([
+      { rowNumber: 4, sku: 'sf-ls-014', message: 'No product variant matches this SKU.' },
+      {
+        rowNumber: 6,
+        sku: 'SF-CT-001',
+        message: 'Quantity must be between 0 and 2,147,483,647.',
+      },
+      {
+        rowNumber: 7,
         sku: 'SF-CT-001',
         message: 'Quantity must be a whole number (0 or greater).',
       },
     ]);
+  });
+
+  it('parses PR #21 three-column sku,warehouse_code,quantity CSV and builds matching templates', () => {
+    const csv = 'sku,warehouse_code,quantity\nSF-LS-014,MAIN,25\nSF-LS-014,ABJ-01,10\n';
+    expect(parseInventoryCsv(csv, known)).toEqual({
+      validRows: [
+        {
+          rowNumber: 2,
+          sku: 'SF-LS-014',
+          warehouseCode: 'MAIN',
+          productName: 'Linen shirt',
+          availableQuantity: 25,
+        },
+        {
+          rowNumber: 3,
+          sku: 'SF-LS-014',
+          warehouseCode: 'ABJ-01',
+          productName: 'Linen shirt',
+          availableQuantity: 10,
+        },
+      ],
+      errors: [],
+    });
+
+    expect(
+      buildInventoryCsvTemplate([
+        { sku: 'SLN-8801', warehouseCode: 'MAIN', availableQuantity: 21, quantityOnHand: 25 },
+      ]),
+    ).toBe('sku,warehouse_code,quantity\nSLN-8801,MAIN,25\n');
+  });
+});
+
+describe('validateWarehouseForm', () => {
+  it('validates warehouse name, code format, and MAIN code protection on default warehouse', () => {
+    expect(validateWarehouseForm({ name: '', code: 'bad code!', address: '', state: '' })).toEqual({
+      name: 'Enter a warehouse name.',
+      code: 'Use 1–32 letters, numbers, underscores, or hyphens.',
+    });
+
+    expect(
+      validateWarehouseForm(
+        { name: 'Primary', code: 'LAGOS-1', address: '', state: '' },
+        { isDefault: true },
+      ),
+    ).toEqual({
+      code: 'The default warehouse code must remain MAIN.',
+    });
+
+    expect(
+      validateWarehouseForm(
+        { name: 'Lagos Mainland', code: 'MAIN', address: 'Marina', state: 'Lagos' },
+        { isDefault: true },
+      ),
+    ).toEqual({});
   });
 });

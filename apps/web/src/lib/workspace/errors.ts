@@ -28,9 +28,15 @@ export function presentError(error: unknown): ErrorPresentation {
         kind: 'auth',
       };
     case 'FORBIDDEN':
+      return {
+        message:
+          'You do not have the required business permission (product read, product write, or pricing) for this action.',
+        retryable: false,
+        kind: 'access',
+      };
     case 'UNAUTHORIZED_BUSINESS_ACCESS':
       return {
-        message: 'You do not have permission to perform this action.',
+        message: 'You do not have membership access to this business.',
         retryable: false,
         kind: 'access',
       };
@@ -60,8 +66,48 @@ export function presentError(error: unknown): ErrorPresentation {
         kind: 'access',
       };
     case 'DEFAULT_WAREHOUSE_REQUIRED':
+    case 'WAREHOUSE_REQUIRED':
       return {
-        message: error.message || 'A default warehouse is required to publish.',
+        message: error.message || 'A default warehouse is required to continue.',
+        retryable: false,
+        kind: 'validation',
+      };
+    case 'INVENTORY_SUSPENDED':
+    case 'WAREHOUSE_SUSPENDED':
+      return {
+        message:
+          error.message ||
+          'Stock cannot be modified while this warehouse or supplier is suspended.',
+        retryable: false,
+        kind: 'access',
+      };
+    case 'INVENTORY_UNAVAILABLE':
+      return {
+        message:
+          error.message ||
+          'Inventory is suspended or the adjustment would reduce stock below reserved quantity.',
+        retryable: false,
+        kind: 'conflict',
+      };
+    case 'IMPORT_QUEUE_UNAVAILABLE':
+      return {
+        message:
+          error.message || 'The import service is temporarily unavailable. Please try again.',
+        retryable: true,
+        kind: 'network',
+      };
+    case 'CSV_FILE_REQUIRED':
+    case 'CSV_EMPTY':
+    case 'CSV_FILE_TOO_LARGE':
+    case 'CSV_INVALID_TYPE':
+    case 'CSV_INVALID_ENCODING':
+    case 'CSV_INVALID_FORMAT':
+    case 'CSV_INVALID_HEADER':
+    case 'CSV_NO_DATA':
+    case 'CSV_TOO_MANY_ROWS':
+    case 'CSV_MULTIPART_INVALID':
+      return {
+        message: error.message || 'Choose a valid UTF-8 CSV file and try again.',
         retryable: false,
         kind: 'validation',
       };
@@ -107,8 +153,15 @@ export function presentError(error: unknown): ErrorPresentation {
         kind: 'conflict',
       };
     case 'DUPLICATE_SKU':
+    case 'DUPLICATE_SUPPLIER_SKU':
       return {
         message: 'This SKU already exists in your business. Use a different SKU.',
+        retryable: true,
+        kind: 'validation',
+      };
+    case 'DUPLICATE_WAREHOUSE_CODE':
+      return {
+        message: 'A warehouse with this code already exists in your business.',
         retryable: true,
         kind: 'validation',
       };

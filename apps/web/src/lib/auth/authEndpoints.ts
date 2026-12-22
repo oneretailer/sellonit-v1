@@ -37,9 +37,8 @@ export const AUTH_ENDPOINTS = {
   /** PUT `{ businessType }` (RETAILER | SUPPLIER) → 200 `{ data: user }`. */
   businessIntent: '/auth/business-intent',
   /**
-   * POST → 204, revokes the session and clears the cookie. Documented in
-   * docs/openapi.yaml. TODO(BE-001): not yet mounted in auth.routes.ts; 404
-   * throws so the UI never fakes sign-out while the HttpOnly cookie remains active.
+   * POST → 200 `{ data: { loggedOut: true } }` (`auth.handlers.ts:logoutHandler`).
+   * Revokes the current session in Redis and clears the `sellonit_access_token` cookie.
    */
   logout: '/auth/logout',
 } as const;

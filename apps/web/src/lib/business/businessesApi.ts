@@ -3,7 +3,10 @@
  *
  * Uses `GET /api/v1/businesses` (`apps/api/src/modules/businesses/businesses.handlers.ts`),
  * which returns membership-scoped businesses with `memberships[]` included.
- * Types derive from `@sellonit/shared` (`BusinessType`, `UserRole`, `PlanKey`).
+ * Backend enum values are preserved verbatim rather than collapsed in the
+ * normaliser so non-supplier (`RETAILER`, `ENTREPRENEUR`, etc.) or non-active
+ * (`SUSPENDED`, `PENDING`, `DRAFT`, etc.) businesses never slip through
+ * active-supplier-only workspace gates.
  *
  * TODO(BE-004): once `GET /businesses` includes `activeSubscription.plan`, the
  * `plan` field below populates automatically without client changes.
@@ -13,10 +16,10 @@ import { apiFetch } from '@/lib/api-client';
 
 type Schemas = components['schemas'];
 
-export type BusinessMembershipRole = Schemas['UserRole'];
-export type BusinessType = Schemas['BusinessType'];
-export type BusinessPlanKey = Schemas['PlanKey'];
-export type BusinessStatus = Schemas['Business']['status'];
+export type BusinessMembershipRole = Schemas['UserRole'] | (string & {});
+export type BusinessType = Schemas['BusinessType'] | (string & {});
+export type BusinessPlanKey = Schemas['PlanKey'] | (string & {});
+export type BusinessStatus = Schemas['Business']['status'] | (string & {});
 
 export type SwitcherBusiness = {
   id: string;
@@ -46,27 +49,28 @@ type ApiBusiness = Partial<Omit<Schemas['Business'], 'type' | 'status' | 'member
   memberships?: ApiMembership[];
 };
 
-function normalizeType(value: string | undefined): BusinessType {
-  if (value === 'SUPPLIER' || value === 'ENTERPRISE') return 'SUPPLIER';
-  return 'RETAILER';
-}
-
-function normalizeStatus(value: string | undefined): BusinessStatus {
-  return value === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE';
-}
-
-function normalizeRole(value: string | undefined): BusinessMembershipRole {
-  if (value === 'OWNER' || value === 'MANAGER' || value === 'STAFF') return value;
-  if (value === 'ADMIN') return 'MANAGER';
-  return 'STAFF';
+function preserveEnumValue(value: string | undefined): string {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.toUpperCase() : 'UNKNOWN';
 }
 
 function normalizePlan(business: ApiBusiness): BusinessPlanKey | null {
   const candidate =
     business.activeSubscription?.plan?.key ??
     (typeof business.plan === 'string' ? business.plan : business.plan?.key);
-  if (candidate === 'ENTERPRISE' || candidate === 'ENTERPRISE_PLUS') return candidate;
-  return null;
+  const trimmed = candidate?.trim();
+  return trimmed ? trimmed.toUpperCase() : null;
+}
+
+function humanizeCode(code: string): string {
+  const normalized = code.trim();
+  if (!normalized || normalized === 'UNKNOWN') return 'Unknown';
+  return normalized
+    .toLowerCase()
+    .split(/[_-\s]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join(' ');
 }
 
 export async function listBusinesses(
@@ -88,31 +92,70 @@ export async function listBusinesses(
       ...(business.slug ? { slug: business.slug } : {}),
       ...(business.email !== undefined ? { email: business.email } : {}),
       ...(business.phone !== undefined ? { phone: business.phone } : {}),
-      type: normalizeType(business.type),
-      status: normalizeStatus(business.status),
-      role: normalizeRole(membership?.role ?? business.role),
+      type: preserveEnumValue(business.type),
+      status: preserveEnumValue(business.status),
+      role: preserveEnumValue(membership?.role ?? business.role),
       plan: normalizePlan(business),
     };
   });
 }
 
-/** "Supplier · Owner" style secondary line. */
+/** Display labels for raw backend enum values in the business switcher UI. */
 export function businessTypeLabel(type: string): string {
-  if (type === 'SUPPLIER' || type === 'ENTERPRISE') return 'Supplier';
-  if (type === 'RETAILER') return 'Retailer';
-  if (type === 'ENTREPRENEUR') return 'Entrepreneur';
-  return type;
+  switch (type.toUpperCase()) {
+    case 'SUPPLIER':
+      return 'Supplier';
+    case 'RETAILER':
+      return 'Retailer';
+    case 'ENTERPRISE':
+      return 'Enterprise';
+    case 'ENTREPRENEUR':
+      return 'Entrepreneur';
+    default:
+      return humanizeCode(type);
+  }
 }
 
 export function businessRoleLabel(role: string): string {
-  if (role === 'OWNER') return 'Owner';
-  if (role === 'MANAGER' || role === 'ADMIN') return 'Manager';
-  if (role === 'STAFF' || role === 'MEMBER') return 'Staff';
-  return role;
+  switch (role.toUpperCase()) {
+    case 'OWNER':
+      return 'Owner';
+    case 'MANAGER':
+      return 'Manager';
+    case 'ADMIN':
+      return 'Admin';
+    case 'STAFF':
+    case 'MEMBER':
+      return 'Staff';
+    default:
+      return humanizeCode(role);
+  }
+}
+
+export function businessStatusLabel(status: string): string {
+  switch (status.toUpperCase()) {
+    case 'ACTIVE':
+      return 'Active';
+    case 'SUSPENDED':
+      return 'Suspended';
+    case 'PENDING':
+    case 'PENDING_REVIEW':
+      return 'Pending';
+    case 'DRAFT':
+      return 'Draft';
+    default:
+      return humanizeCode(status);
+  }
 }
 
 export function businessPlanLabel(plan: BusinessPlanKey | null | undefined): string | null {
-  if (plan === 'ENTERPRISE') return 'Enterprise';
-  if (plan === 'ENTERPRISE_PLUS') return 'Enterprise Plus';
-  return null;
+  if (!plan) return null;
+  switch (plan.toUpperCase()) {
+    case 'ENTERPRISE':
+      return 'Enterprise';
+    case 'ENTERPRISE_PLUS':
+      return 'Enterprise Plus';
+    default:
+      return humanizeCode(plan);
+  }
 }
