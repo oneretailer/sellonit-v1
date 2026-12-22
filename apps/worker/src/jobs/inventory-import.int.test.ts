@@ -53,6 +53,24 @@ describe('inventory CSV import worker', () => {
 
   afterAll(async () => {
     if (created) {
+      await workerDatabase.query(`DELETE FROM "InventoryImportJob" WHERE "businessId" = $1`, [
+        businessId,
+      ]);
+      await workerDatabase.query(
+        `DELETE FROM "InventoryLedger"
+          WHERE "stockId" IN (
+            SELECT "id" FROM "InventoryStock" WHERE "warehouseId" = $1
+          )`,
+        [warehouseId],
+      );
+      await workerDatabase.query(`DELETE FROM "InventoryStock" WHERE "warehouseId" = $1`, [
+        warehouseId,
+      ]);
+      await workerDatabase.query(`DELETE FROM "ProductVariant" WHERE "businessId" = $1`, [
+        businessId,
+      ]);
+      await workerDatabase.query(`DELETE FROM "Product" WHERE "businessId" = $1`, [businessId]);
+      await workerDatabase.query(`DELETE FROM "Warehouse" WHERE "id" = $1`, [warehouseId]);
       await workerDatabase.query(`DELETE FROM "Business" WHERE "id" = $1`, [businessId]);
       await workerDatabase.query(`DELETE FROM "User" WHERE "id" = $1`, [userId]);
     }
