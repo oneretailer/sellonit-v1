@@ -10,6 +10,7 @@ type ProductWithRelations = {
   updatedAt: Date;
   variants: Array<{ sku: string; supplierSku: string | null; basePriceKobo: bigint }>;
   pricingRule: { maxMarkupKobo: bigint | null } | null;
+  images?: Array<{ id: string; url: string }>;
 };
 
 export function productResponse(product: ProductWithRelations) {
@@ -32,6 +33,7 @@ export function productResponse(product: ProductWithRelations) {
           ? null
           : Number(product.pricingRule.maxMarkupKobo),
     },
+    images: product.images?.map(({ id, url }) => ({ id, url })) ?? [],
     publishedAt: product.publishedAt,
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,

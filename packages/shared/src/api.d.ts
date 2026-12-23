@@ -4246,6 +4246,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/supplier/uploads/product-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a supplier product image
+         * @description Requires product:write and ownership of an active supplier business. Accepts one JPG or PNG up to 5 MB and stores it in the configured Cloudflare R2 bucket. The returned URL is publicly readable for product catalogue display.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: uuid */
+                        businessId?: string;
+                        /** Format: binary */
+                        file: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Uploaded image */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["UploadedProductImage"];
+                        };
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+                /** @description Image exceeds the 5 MB limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                422: components["responses"]["ValidationError"];
+                500: components["responses"]["InternalError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/uploads/product-images/{imageId}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an unassigned supplier product image
+         * @description Requires product:write and ownership of the supplier business. Soft-deletes the image metadata and removes the R2 object; images attached to products must first be removed from that product.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    imageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Image removed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: null;
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                500: components["responses"]["InternalError"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supplier/products": {
         parameters: {
             query?: never;
@@ -4978,6 +5102,117 @@ export interface paths {
         };
         trace?: never;
     };
+    "/supplier/products/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                /** @description Resource UUID. */
+                id: components["parameters"]["WorkspaceResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a supplier product
+         * @description Requires product:write and ownership of the supplier business. Archiving changes the product status to ARCHIVED, saves its previous status for restoration, retains its variants, pricing, stock, and ledger history, and records an audit event. Repeated requests are safe and do not create duplicate events.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    /** @description Resource UUID. */
+                    id: components["parameters"]["WorkspaceResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archived product */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiResponseWorkspaceProduct"];
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supplier/products/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+            };
+            path: {
+                /** @description Resource UUID. */
+                id: components["parameters"]["WorkspaceResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore an archived supplier product
+         * @description Requires product:write and ownership of the supplier business. Restores the product to the status it had before archiving and records an audit event. Repeated requests are safe.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Supplier business to scope this operation to; alternatively use businessId in the JSON body. */
+                    "X-Business-Id"?: components["parameters"]["BusinessIdHeader"];
+                };
+                path: {
+                    /** @description Resource UUID. */
+                    id: components["parameters"]["WorkspaceResourceId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Restored product */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiResponseWorkspaceProduct"];
+                    };
+                };
+                400: components["responses"]["ValidationError"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supplier/products/{id}/pricing-rule": {
         parameters: {
             query?: never;
@@ -4994,7 +5229,7 @@ export interface paths {
         get?: never;
         /**
          * Replace the maximum markup rule
-         * @description Requires pricing:set and ownership of the supplier business. null means no ceiling; zero means fixed base price; a positive integer is the maximum markup in kobo. Provide businessId in the body or X-Business-Id header.
+         * @description Requires pricing:set and ownership of the supplier business. Archived products are immutable. null means no ceiling; zero means fixed base price; a positive integer is the maximum markup in kobo. Provide businessId in the body or X-Business-Id header.
          */
         put: {
             parameters: {
@@ -5056,7 +5291,7 @@ export interface paths {
         put?: never;
         /**
          * Publish a supplier product
-         * @description Requires product:write and ownership of the supplier business. The supplier must be approved, the product must be DRAFT, a priced SKU variant and a default warehouse must exist.
+         * @description Requires product:write and ownership of the supplier business. The supplier must be approved, the product must be DRAFT, at least one product image, a priced SKU variant, and a default warehouse must exist.
          */
         post: {
             parameters: {
@@ -5266,7 +5501,14 @@ export interface components {
         MaximumMarkupPricingRule: {
             maxMarkupKobo: number | null;
         };
-        /** @description Product in the selected supplier business with its single default variant. */
+        WorkspaceProductImage: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uri */
+            url: string;
+        };
+        UploadedProductImage: components["schemas"]["WorkspaceProductImage"];
+        /** @description Product in the selected supplier business with its single default variant and ordered product images. */
         WorkspaceProduct: {
             /** Format: uuid */
             id: string;
@@ -5278,6 +5520,7 @@ export interface components {
             defaultVariant: components["schemas"]["WorkspaceDefaultVariant"];
             status: components["schemas"]["ProductStatus"];
             pricingRule: components["schemas"]["MaximumMarkupPricingRule"];
+            images: components["schemas"]["WorkspaceProductImage"][];
             /** Format: date-time */
             publishedAt: string | null;
             /** Format: date-time */
@@ -5285,7 +5528,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description The business is supplied as businessId or X-Business-Id. Sellonit generates the variant SKU and assigns DRAFT status and an uncapped pricing rule. */
+        /** @description The business is supplied as businessId or X-Business-Id. Sellonit generates the variant SKU and assigns DRAFT status and an uncapped pricing rule. imageIds may reference up to 8 images uploaded for this business. */
         CreateWorkspaceProductRequest: {
             /** Format: uuid */
             businessId?: string;
@@ -5293,8 +5536,9 @@ export interface components {
             description?: string;
             category?: string;
             defaultVariant: components["schemas"]["WorkspaceDefaultVariantRequest"];
+            imageIds?: string[];
         };
-        /** @description The business is supplied as businessId or X-Business-Id; SKU is system-generated and immutable. Archived products cannot be updated. */
+        /** @description The business is supplied as businessId or X-Business-Id; SKU is system-generated and immutable. Archived products cannot be updated. imageIds replaces the product's ordered image list. */
         UpdateWorkspaceProductRequest: {
             /** Format: uuid */
             businessId?: string;
@@ -5302,6 +5546,7 @@ export interface components {
             description?: string;
             category?: string;
             defaultVariant?: components["schemas"]["WorkspaceDefaultVariantRequest"];
+            imageIds?: string[];
         };
         /** @description The business is supplied as businessId or X-Business-Id. Values are whole kobo. */
         SetMaximumMarkupRequest: {
@@ -6490,6 +6735,15 @@ export interface components {
         };
         /** @description State or concurrency conflict */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Unexpected server or storage failure */
+        InternalError: {
             headers: {
                 [name: string]: unknown;
             };

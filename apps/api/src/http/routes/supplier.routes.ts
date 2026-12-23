@@ -7,9 +7,11 @@ import {
 } from '../../modules/suppliers/supplier.handlers.js';
 import { publishProductHandler } from '../../modules/supplier-products/publish.handlers.js';
 import {
+  archiveProductHandler,
   createProductHandler,
   getProductHandler,
   listProductsHandler,
+  restoreProductHandler,
   updatePricingRuleHandler,
   updateProductHandler,
 } from '../../modules/supplier-products/product.handlers.js';
@@ -20,6 +22,11 @@ import {
   suspendWarehouseHandler,
   updateWarehouseHandler,
 } from '../../modules/supplier-warehouses/warehouses.handlers.js';
+import {
+  deleteProductImageHandler,
+  receiveProductImage,
+  uploadProductImageHandler,
+} from '../../modules/supplier-products/product-images.handlers.js';
 import {
   adjustInventoryHandler,
   getInventoryLedgerHandler,
@@ -38,6 +45,19 @@ router.get('/products', requirePermission('product:read'), listProductsHandler);
 router.post('/products', requirePermission('product:write'), createProductHandler);
 router.get('/products/:id', requirePermission('product:read'), getProductHandler);
 router.patch('/products/:id', requirePermission('product:write'), updateProductHandler);
+router.post('/products/:id/archive', requirePermission('product:write'), archiveProductHandler);
+router.post('/products/:id/restore', requirePermission('product:write'), restoreProductHandler);
+router.post(
+  '/uploads/product-images',
+  requirePermission('product:write'),
+  receiveProductImage,
+  uploadProductImageHandler,
+);
+router.delete(
+  '/uploads/product-images/:imageId',
+  requirePermission('product:write'),
+  deleteProductImageHandler,
+);
 router.put(
   '/products/:id/pricing-rule',
   requirePermission('pricing:set'),

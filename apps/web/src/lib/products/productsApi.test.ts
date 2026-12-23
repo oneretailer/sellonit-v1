@@ -138,6 +138,7 @@ describe('productsApi contract adapter (PR #18 WorkspaceProduct)', () => {
         description: 'Pique cotton',
         category: 'Apparel',
         defaultVariant: { supplierSku: 'POLO-01', basePriceKobo: 750000 },
+        imageIds: [],
       },
     });
 

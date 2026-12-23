@@ -1,11 +1,13 @@
 import type { Request, Response } from 'express';
 import { prisma } from '../../infrastructure/db.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { AuthError } from '../auth/auth.js';
 import { requireBusinessMembership, requireOwnedBusiness } from '../tenancy/tenant.repository.js';
 import { productResponse } from './product.response.js';
 import { generateProductVariantSku } from './sku.js';
 
 const MAX_SAFE_KOBO = BigInt(Number.MAX_SAFE_INTEGER);
+const MAX_PRODUCT_IMAGES = 8;
 
 function bodyOf(req: Request): Record<string, unknown> {
   return req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
@@ -74,6 +76,82 @@ function defaultVariant(body: Record<string, unknown>, currentSupplierSku: strin
   };
 }
 
+function productImageIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_PRODUCT_IMAGES) {
+    throw new AuthError(
+      'VALIDATION_ERROR',
+      `imageIds must contain at most ${MAX_PRODUCT_IMAGES} image IDs`,
+      422,
+    );
+  }
+  const imageIds: string[] = [];
+  for (const id of value) {
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new AuthError('VALIDATION_ERROR', 'imageIds must contain non-empty strings', 422);
+    }
+    imageIds.push(id);
+  }
+  if (new Set(imageIds).size !== imageIds.length) {
+    throw new AuthError('VALIDATION_ERROR', 'imageIds must be unique', 422);
+  }
+  return imageIds;
+}
+
+async function setProductImages(
+  transaction: Prisma.TransactionClient,
+  businessId: string,
+  productId: string,
+  imageIds: string[],
+): Promise<void> {
+  if (imageIds.length > 0) {
+    const availableImages = await transaction.productImage.findMany({
+      where: {
+        id: { in: imageIds },
+        businessId,
+        deletedAt: null,
+        OR: [{ productId: null }, { productId }],
+      },
+      select: { id: true },
+    });
+    if (availableImages.length !== imageIds.length) {
+      throw new AuthError(
+        'INVALID_PRODUCT_IMAGES',
+        'One or more images are unavailable for this supplier business',
+        422,
+      );
+    }
+  }
+
+  await transaction.productImage.updateMany({
+    where: {
+      businessId,
+      productId,
+      deletedAt: null,
+      ...(imageIds.length > 0 ? { id: { notIn: imageIds } } : {}),
+    },
+    data: { productId: null, position: 0 },
+  });
+
+  for (const [position, id] of imageIds.entries()) {
+    const attached = await transaction.productImage.updateMany({
+      where: {
+        id,
+        businessId,
+        deletedAt: null,
+        OR: [{ productId: null }, { productId }],
+      },
+      data: { productId, position },
+    });
+    if (attached.count !== 1) {
+      throw new AuthError(
+        'INVALID_PRODUCT_IMAGES',
+        'One or more images are no longer available',
+        422,
+      );
+    }
+  }
+}
+
 function sendError(res: Response, error: unknown): void {
   if (error instanceof AuthError) {
     res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
@@ -110,7 +188,11 @@ async function assertSupplierAccess(req: Request, write: boolean): Promise<strin
   return businessId;
 }
 
-const productInclude = { variants: true, pricingRule: true } as const;
+const productInclude = {
+  variants: true,
+  pricingRule: true,
+  images: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
+} as const;
 
 export async function listProductsHandler(req: Request, res: Response): Promise<void> {
   try {
@@ -156,17 +238,26 @@ export async function createProductHandler(req: Request, res: Response): Promise
     const description =
       body.description === undefined ? '' : stringValue(body.description, 'description');
     const category = body.category === undefined ? '' : stringValue(body.category, 'category');
+    const imageIds = body.imageIds === undefined ? [] : productImageIds(body.imageIds);
     const variant = defaultVariant(body);
-    const product = await prisma.product.create({
-      data: {
-        businessId,
-        name,
-        description,
-        category,
-        variants: { create: { businessId, sku: generateProductVariantSku(), ...variant } },
-        pricingRule: { create: { maxMarkupKobo: null } },
-      },
-      include: productInclude,
+    const product = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.product.create({
+        data: {
+          businessId,
+          name,
+          description,
+          category,
+          variants: { create: { businessId, sku: generateProductVariantSku(), ...variant } },
+          pricingRule: { create: { maxMarkupKobo: null } },
+        },
+        include: productInclude,
+      });
+      if (imageIds.length === 0) return created;
+      await setProductImages(transaction, businessId, created.id, imageIds);
+      return transaction.product.findUniqueOrThrow({
+        where: { id: created.id },
+        include: productInclude,
+      });
     });
     res.status(201).json({ data: productResponse(product) });
   } catch (error) {
@@ -200,6 +291,7 @@ export async function updateProductHandler(req: Request, res: Response): Promise
     if (!current) throw new AuthError('NOT_FOUND', 'Product was not found', 404);
     if (current.status === 'ARCHIVED')
       throw new AuthError('INVALID_STATE_TRANSITION', 'Archived products are immutable', 409);
+    const imageIds = body.imageIds === undefined ? undefined : productImageIds(body.imageIds);
     const existingVariant = current.variants[0];
     const variant =
       body.defaultVariant === undefined
@@ -218,7 +310,7 @@ export async function updateProductHandler(req: Request, res: Response): Promise
           });
         }
       }
-      return transaction.product.update({
+      const updated = await transaction.product.update({
         where: { id },
         data: {
           ...(body.name !== undefined ? { name: stringValue(body.name, 'name', true) } : {}),
@@ -231,8 +323,131 @@ export async function updateProductHandler(req: Request, res: Response): Promise
         },
         include: productInclude,
       });
+      if (imageIds === undefined) return updated;
+      await setProductImages(transaction, businessId, id, imageIds);
+      return transaction.product.findUniqueOrThrow({ where: { id }, include: productInclude });
     });
     res.status(200).json({ data: productResponse(updated) });
+  } catch (error) {
+    sendError(res, error);
+  }
+}
+
+export async function archiveProductHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const businessId = await assertSupplierAccess(req, true);
+    const id = productId(req);
+    const archived = await prisma.$transaction(async (transaction) => {
+      const current = await transaction.product.findFirst({
+        where: { id, businessId },
+        select: { status: true },
+      });
+      if (!current) throw new AuthError('NOT_FOUND', 'Product was not found', 404);
+
+      if (current.status !== 'ARCHIVED') {
+        const changed = await transaction.product.updateMany({
+          where: { id, businessId, status: current.status },
+          data: { status: 'ARCHIVED', archivedFromStatus: current.status },
+        });
+        if (changed.count === 0) {
+          const latest = await transaction.product.findFirst({
+            where: { id, businessId },
+            select: { status: true },
+          });
+          if (latest?.status !== 'ARCHIVED') {
+            throw new AuthError(
+              'INVALID_STATE_TRANSITION',
+              'Product status changed; retry the archive request',
+              409,
+            );
+          }
+        } else {
+          await transaction.auditLog.create({
+            data: {
+              businessId,
+              actorUserId: req.userId!,
+              entityType: 'PRODUCT',
+              entityId: id,
+              action: 'ARCHIVED',
+            },
+          });
+        }
+      }
+
+      const product = await transaction.product.findFirst({
+        where: { id, businessId },
+        include: productInclude,
+      });
+      if (!product) throw new AuthError('NOT_FOUND', 'Product was not found', 404);
+      return product;
+    });
+    res.status(200).json({ data: productResponse(archived) });
+  } catch (error) {
+    sendError(res, error);
+  }
+}
+
+export async function restoreProductHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const businessId = await assertSupplierAccess(req, true);
+    const id = productId(req);
+    const restored = await prisma.$transaction(async (transaction) => {
+      const current = await transaction.product.findFirst({
+        where: { id, businessId },
+        select: { status: true, archivedFromStatus: true },
+      });
+      if (!current) throw new AuthError('NOT_FOUND', 'Product was not found', 404);
+
+      if (current.status === 'ARCHIVED') {
+        if (!current.archivedFromStatus) {
+          throw new AuthError(
+            'INVALID_STATE_TRANSITION',
+            'Archived product has no previous status to restore',
+            409,
+          );
+        }
+        const changed = await transaction.product.updateMany({
+          where: {
+            id,
+            businessId,
+            status: 'ARCHIVED',
+            archivedFromStatus: current.archivedFromStatus,
+          },
+          data: { status: current.archivedFromStatus, archivedFromStatus: null },
+        });
+        if (changed.count === 0) {
+          const latest = await transaction.product.findFirst({
+            where: { id, businessId },
+            select: { status: true },
+          });
+          if (latest?.status === 'ARCHIVED') {
+            throw new AuthError(
+              'INVALID_STATE_TRANSITION',
+              'Product status changed; retry the restore request',
+              409,
+            );
+          }
+        } else {
+          await transaction.auditLog.create({
+            data: {
+              businessId,
+              actorUserId: req.userId!,
+              entityType: 'PRODUCT',
+              entityId: id,
+              action: 'RESTORED',
+            },
+          });
+        }
+      }
+
+      const product = await transaction.product.findFirst({
+        where: { id, businessId },
+        include: productInclude,
+      });
+      if (!product) throw new AuthError('NOT_FOUND', 'Product was not found', 404);
+      return product;
+    });
+    res.status(200).json({ data: productResponse(restored) });
   } catch (error) {
     sendError(res, error);
   }
@@ -258,6 +473,9 @@ export async function updatePricingRuleHandler(req: Request, res: Response): Pro
     }
     const product = await prisma.product.findFirst({ where: { id, businessId } });
     if (!product) throw new AuthError('NOT_FOUND', 'Product was not found', 404);
+    if (product.status === 'ARCHIVED') {
+      throw new AuthError('INVALID_STATE_TRANSITION', 'Archived products are immutable', 409);
+    }
     await prisma.pricingRule.upsert({
       where: { productId: id },
       update: { maxMarkupKobo: value === null ? null : BigInt(value) },

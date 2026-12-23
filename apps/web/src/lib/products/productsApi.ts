@@ -1,14 +1,16 @@
 /**
  * Products module data layer — the ONLY file that knows the product endpoints.
  *
- * Synced with PR #18 (`apps/api/src/http/routes/supplier.routes.ts` &
- * `docs/openapi.yaml` `WorkspaceProduct` contract, relative to `/api/v1`):
+ * Synced with `apps/api/src/http/routes/supplier.routes.ts` and the
+ * `docs/openapi.yaml` WorkspaceProduct contract, relative to `/api/v1`:
  *   GET    /supplier/products                  ?page&pageSize&search  (X-Business-Id)
  *   POST   /supplier/products                  CreateWorkspaceProductRequest
  *   GET    /supplier/products/:id                                     (X-Business-Id)
  *   PATCH  /supplier/products/:id              UpdateWorkspaceProductRequest
  *   PUT    /supplier/products/:id/pricing-rule SetMaximumMarkupRequest
  *   POST   /supplier/products/:id/publish      { businessId? }
+ *   POST   /supplier/uploads/product-images    multipart image upload
+ *   DELETE /supplier/uploads/product-images/:id Remove unattached image
  *
  * Endpoints still unmounted on `apps/api` (kept isolated here for future BE work
  * and `NEXT_PUBLIC_DEV_MOCK_PRODUCTS=1` dev testing):
@@ -16,8 +18,6 @@
  *   DELETE /supplier/products/:id
  *   POST   /supplier/products/:id/unpublish
  *   GET    /supplier/categories
- *   POST   /supplier/uploads/product-images
- *   DELETE /supplier/uploads/product-images/:id
  */
 import {
   API_BASE_PATH,
@@ -47,7 +47,7 @@ import type {
 } from './types';
 
 export const LIVE_CATALOGUE_CAPABILITIES: ProductCapabilities = {
-  images: false,
+  images: true,
   stock: false,
   generatedSku: true,
   pricingRule: true,
@@ -158,6 +158,7 @@ function toCreateRequest(
     name: input.name,
     description: input.description,
     category: input.category,
+    imageIds: input.imageIds,
     defaultVariant: {
       supplierSku: normalizeSupplierSku(input.sku),
       basePriceKobo: input.wholesalePrice,
@@ -174,6 +175,7 @@ function toUpdateRequest(
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.category !== undefined ? { category: input.category } : {}),
+    ...(input.imageIds !== undefined ? { imageIds: input.imageIds } : {}),
   };
   if (input.wholesalePrice !== undefined) {
     payload.defaultVariant = {

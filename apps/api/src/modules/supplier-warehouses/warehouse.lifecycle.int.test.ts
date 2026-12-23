@@ -107,7 +107,18 @@ describe('warehouse and inventory lifecycle', () => {
   });
 
   afterAll(async () => {
-    if (businessId) await prisma.business.delete({ where: { id: businessId } });
+    if (businessId) {
+      await prisma.inventoryLedger.deleteMany({
+        where: { stock: { warehouse: { businessId } } },
+      });
+      await prisma.inventoryStock.deleteMany({ where: { warehouse: { businessId } } });
+      await prisma.productVariant.deleteMany({ where: { businessId } });
+      await prisma.pricingRule.deleteMany({ where: { product: { businessId } } });
+      await prisma.product.deleteMany({ where: { businessId } });
+      await prisma.warehouse.deleteMany({ where: { businessId } });
+      await prisma.auditLog.deleteMany({ where: { businessId } });
+      await prisma.business.delete({ where: { id: businessId } });
+    }
     if (userId) await prisma.user.delete({ where: { id: userId } });
     if (planId) await prisma.plan.delete({ where: { id: planId } });
   });

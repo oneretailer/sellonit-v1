@@ -39,6 +39,8 @@ const isDev = process.env.NODE_ENV !== 'production';
  *   below), so `connect-src 'self'` covers the API. The internal API URL is
  *   deliberately NOT listed: it is server-side only and would leak an internal
  *   hostname into every response.
+ * - Supplier product images are served directly from their public HTTPS storage
+ *   URLs, so `img-src` permits HTTPS image origins.
  * - `'unsafe-inline'` in `script-src` is required by the App Router, which
  *   emits inline bootstrap scripts for hydration. Removing it needs per-request
  *   nonces via middleware; that is a follow-up, not part of this config.
@@ -59,7 +61,7 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' https: data: blob:",
   "font-src 'self' data:",
   `connect-src 'self'${isDev ? ' ws: wss:' : ''}`,
   "object-src 'none'",

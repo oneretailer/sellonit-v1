@@ -53,10 +53,9 @@ export type Product = {
 
 /**
  * Contract capabilities exposed by `productsApi.getCapabilities()`.
- * Live PR #18 (`WorkspaceProduct`) persists `name`, `description`, `category`
- * text, generated `defaultVariant.sku`, optional `supplierSku`, `basePriceKobo`,
- * `pricingRule`, and `publish`,
- * without images, physical stock, `/categories`, `/summary`, `/unpublish`, or `DELETE`.
+ * The live API persists product images in Cloudflare R2, product text, variants,
+ * pricing rules, and publishing. Physical stock, `/categories`, `/summary`,
+ * `/unpublish`, and product deletion are not part of this API.
  */
 export type ProductCapabilities = {
   images: boolean;
